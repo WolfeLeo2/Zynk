@@ -8,25 +8,7 @@ import 'package:powersync/powersync.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:zynk/core/config/powersync.dart';
 
-String _session() {
-  String part(Object o) =>
-      base64Url.encode(utf8.encode(jsonEncode(o))).replaceAll('=', '');
-  final exp = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
-  final jwt = '${part({'alg': 'HS256'})}.${part({'sub': 'me', 'exp': exp})}.x';
-  return jsonEncode({
-    'access_token': jwt,
-    'refresh_token': 'r',
-    'token_type': 'bearer',
-    'expires_in': 3600,
-    'user': {
-      'id': 'me',
-      'app_metadata': <String, dynamic>{},
-      'user_metadata': <String, dynamic>{},
-      'aud': 'authenticated',
-      'created_at': '2026-01-01T00:00:00Z',
-    },
-  });
-}
+import '../../support/session.dart';
 
 void main() {
   late Directory dir;
@@ -60,7 +42,7 @@ void main() {
         return http.Response('', 201, request: request);
       }),
     );
-    await client.auth.recoverSession(_session());
+    await client.auth.recoverSession(testSession());
   });
 
   tearDown(() async {

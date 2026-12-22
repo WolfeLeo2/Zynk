@@ -88,22 +88,6 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
     final auth = ref.read(authServiceProvider);
 
     try {
-      String? logoUrl;
-      if (_logoFile != null) {
-        final fileExt = path.extension(_logoFile!.path);
-        final fileName = '${DateTime.now().millisecondsSinceEpoch}$fileExt';
-        final filePath = 'tenant_logos/$fileName';
-
-        final bytes = await _logoFile!.readAsBytes();
-        await Supabase.instance.client.storage
-            .from('logos')
-            .uploadBinary(filePath, bytes);
-
-        logoUrl = Supabase.instance.client.storage
-            .from('logos')
-            .getPublicUrl(filePath);
-      }
-
       await auth.signUpOwner(
         email: _emailController.text.trim(),
         password: _passwordController.text,
@@ -111,15 +95,24 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
         ownerName: _ownerNameController.text.trim(),
         businessAddress: _businessAddressController.text.trim(),
         businessPhone: _businessPhone,
-        logoUrl: logoUrl,
       );
+      final logo = _logoFile;
+      final logoAdded =
+          logo == null ||
+          await auth.addSignUpLogo(
+            await logo.readAsBytes(),
+            path.extension(logo.name),
+          );
       ref.read(lockProvider.notifier).unlock();
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Shop created! Check your email to confirm.',
+              logoAdded
+                  ? 'Shop created! Check your email to confirm.'
+                  : 'Shop created! Check your email to confirm. You can add '
+                        'your logo in Settings.',
               style: TextStyle(
                 color: Theme.of(context).colorScheme.onSecondary,
               ),
