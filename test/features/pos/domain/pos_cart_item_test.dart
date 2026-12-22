@@ -66,6 +66,16 @@ void main() {
     });
   });
 
+  test('a box is charged at the next whole shilling', () {
+    final item = PosCartItem(
+      product: _sqmProduct(),
+      itemGroup: _newTilesGroup(),
+      quantity: 2,
+    );
+    expect(item.effectivePrice, 1253); // 750 x 1.67 = 1252.5
+    expect(item.total, 2506);
+  });
+
   group('PosCartItem.pricePerSqm', () {
     test('uses the item group default selling price when the product has none', () {
       final item = PosCartItem(
@@ -93,8 +103,8 @@ void main() {
         itemGroup: _newTilesGroup(),
         quantity: 1,
       );
-      expect(item.effectivePrice, closeTo(1252.5, 0.001));
-      expect(item.total, closeTo(1252.5, 0.001));
+      expect(item.effectivePrice, 1253);
+      expect(item.total, 1253);
     });
 
     test(

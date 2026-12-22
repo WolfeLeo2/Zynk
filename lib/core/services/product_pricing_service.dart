@@ -68,14 +68,17 @@ class ProductPricingService {
   }
 
   /// Resolves the selling price per box.
-  /// If the pricing unit is 'sqm', the box price is calculated as (price_per_sqm * coverage_per_box).
+  /// If the pricing unit is 'sqm', the box price is calculated as (price_per_sqm * coverage_per_box),
+  /// always rounded up to the next shilling.
   /// Otherwise, it's just the resolved selling price.
   double resolvePricePerBox(Product product, ItemGroup? itemGroup) {
     final baseSellingPrice = resolveSellingPrice(product, itemGroup);
     final unit = resolvePricingUnit(product, itemGroup);
     if (unit == 'sqm') {
       final coverage = resolveCoveragePerBox(product, itemGroup);
-      return baseSellingPrice * coverage;
+      // To the cent first, so 1210.0000000000002 stays 1210.
+      final cents = (baseSellingPrice * coverage * 100).round();
+      return (cents / 100).ceilToDouble();
     }
     return baseSellingPrice;
   }

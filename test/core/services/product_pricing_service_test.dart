@@ -129,7 +129,25 @@ void main() {
       final product = _product(pricingUnit: 'sqm');
       final group = _group(defaultSellingPrice: 750, defaultCoveragePerBox: 1.67);
       expect(service.resolvePricePerSqm(product, group), 750);
-      expect(service.resolvePricePerBox(product, group), closeTo(1252.5, 0.001));
+      expect(service.resolvePricePerBox(product, group), 1253);
+    });
+
+    test('a box price always goes up to the next shilling', () {
+      for (final (perSqm, coverage, box) in [
+        (750.0, 1.67, 1253), // 1252.5
+        (1001.8, 1.25, 1253), // 1252.25
+        (500.0, 1.2, 600), // exact, stays
+        (1100.0, 1.1, 1210), // exact, but 1210.0000000000002 in floating point
+      ]) {
+        expect(
+          service.resolvePricePerBox(
+            _product(pricingUnit: 'sqm'),
+            _group(defaultSellingPrice: perSqm, defaultCoveragePerBox: coverage),
+          ),
+          box,
+          reason: '$perSqm x $coverage',
+        );
+      }
     });
 
     test('non-sqm products have the same price per box and per unit', () {

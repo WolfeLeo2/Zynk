@@ -131,13 +131,10 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
       taxAmount: 0,
       initialName: product.name,
       initialQty: 1,
-      // Per-box price for sqm items (per-sqm × coverage), else per piece.
-      initialPrice: () {
-        final base = ref
-            .read(productPricingServiceProvider)
-            .resolveSellingPrice(product, itemGroup);
-        return isSqmBased ? base * coverage : base;
-      }(),
+      // Per box for sqm items, else per piece.
+      initialPrice: ref
+          .read(productPricingServiceProvider)
+          .resolvePricePerBox(product, itemGroup),
       isSqmBased: isSqmBased,
       coveragePerBox: coverage,
     );
