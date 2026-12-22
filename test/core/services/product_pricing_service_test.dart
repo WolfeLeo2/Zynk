@@ -44,10 +44,16 @@ void main() {
   final service = ProductPricingService();
 
   group('resolveSellingPrice', () {
-    test('prefers product.basePrice when set and positive', () {
+    test('item group price is authoritative over product.basePrice', () {
       final product = _product(basePrice: 100);
       final group = _group(defaultSellingPrice: 999);
-      expect(service.resolveSellingPrice(product, group), 100);
+      expect(service.resolveSellingPrice(product, group), 999);
+    });
+
+    test('uses product.basePrice when the group has no price', () {
+      final product = _product(basePrice: 100);
+      expect(service.resolveSellingPrice(product, _group()), 100);
+      expect(service.resolveSellingPrice(product, null), 100);
     });
 
     test('falls back to item group default when product price is null', () {

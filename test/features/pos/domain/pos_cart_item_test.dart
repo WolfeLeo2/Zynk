@@ -75,13 +75,14 @@ void main() {
       expect(item.pricePerSqm, 750);
     });
 
-    test('overridePrice wins over both product and group price', () {
+    test('overridePrice is the per-box price; pricePerSqm derives from it', () {
       final item = PosCartItem(
         product: _sqmProduct(),
         itemGroup: _newTilesGroup(),
         overridePrice: 900,
       );
-      expect(item.pricePerSqm, 900);
+      expect(item.effectivePrice, 900);
+      expect(item.pricePerSqm, closeTo(900 / item.coveragePerBox, 0.001));
     });
   });
 

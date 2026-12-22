@@ -3,7 +3,6 @@
 // To perform an interaction with a widget in your test, use the WidgetTester
 // utility in the flutter_test package.
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -19,23 +18,7 @@ void main() {
       prefs = await SharedPreferences.getInstance();
     });
 
-    testWidgets('App renders without crashing', (WidgetTester tester) async {
-      // Build our app wrapped in ProviderScope
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
-          child: const MyApp(),
-        ),
-      );
-
-      // Wait for initialization
-      await tester.pump(const Duration(seconds: 2));
-
-      // Verify app title is present
-      expect(find.text('Zynk POS'), findsOneWidget);
-    });
-
-    testWidgets('Login screen shows on initial load', (
+    testWidgets('Sign-in screen shows on initial load', (
       WidgetTester tester,
     ) async {
       await tester.pumpWidget(
@@ -44,12 +27,10 @@ void main() {
           child: const MyApp(),
         ),
       );
-
       await tester.pump(const Duration(seconds: 2));
 
-      // Should show login screen elements
-      expect(find.text('Welcome Back'), findsOneWidget);
-      expect(find.byIcon(Icons.storefront_rounded), findsOneWidget);
+      expect(find.text('Welcome back'), findsOneWidget);
+      expect(find.text('Sign In'), findsOneWidget);
     });
   });
 }
