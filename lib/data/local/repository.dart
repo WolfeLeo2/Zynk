@@ -73,22 +73,6 @@ class PowerSyncRepository {
         });
   }
 
-  Future<void> createProfile(Profile profile) async {
-    await _db.execute(
-      'INSERT INTO profiles (id, user_id, tenant_id, role, display_name, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [
-        profile.id,
-        profile.userId,
-        profile.tenantId,
-        profile.role.toShortString(),
-        profile.displayName,
-        profile.status.name,
-        DateTime.now().toIso8601String(),
-        DateTime.now().toIso8601String(),
-      ],
-    );
-  }
-
   Future<void> updateProfile(
     String userId,
     Map<String, dynamic> updates,

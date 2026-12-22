@@ -8,19 +8,19 @@ env_json=$(supabase status --env)
 get() { python3 -c "import json,sys; print(json.loads(sys.argv[1])['$1'])" "$env_json"; }
 API=$(get API_URL); ANON=$(get ANON_KEY); SERVICE=$(get SERVICE_ROLE_KEY); DB=$(get DB_URL)
 case "$API" in http://127.0.0.1:*|http://localhost:*) ;; *) echo "not local: $API"; exit 1;; esac
-fail=0; body=$(mktemp); PASSWORD=$(uuidgen); RUN=$$
+tmp=$(mktemp -d); PASSWORD=$(uuidgen); RUN=$$
 sql() { psql "$DB" -qAt -c "$1"; }
 
 cleanup() {
   sql "delete from auth.users where email like 'staff-$RUN-%'" || true
   sql "delete from profiles where tenant_id in (select id from tenants where name like 'staff-$RUN-%');
        delete from tenants where name like 'staff-$RUN-%'" || true
-  rm -f "$body"
+  rm -rf "$tmp"
 }
 trap cleanup EXIT
 
 call() { # call <function> <token> <json> → "<status> <body>"
-  local code
+  local code body; body=$(mktemp "$tmp/XXXXXX")
   for _ in 1 2; do # The local runtime can drop a request while it restarts a worker.
     code=$(curl -s --max-time 30 -o "$body" -w '%{http_code}' -X POST "$API/functions/v1/$1" \
       -H "apikey: $ANON" -H 'Content-Type: application/json' -H "Authorization: Bearer $2" -d "$3")
@@ -28,10 +28,16 @@ call() { # call <function> <token> <json> → "<status> <body>"
   done
   printf '%s %s' "$code" "$(cat "$body")"
 }
-expect() { # expect <name> <status> <body-substring> <actual>
-  if [[ "$4" == "$2 "*"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: $4"; fail=1; fi
+rest() { # rest <method> <token> <table?query> <json> → "<status> <body>"
+  local code body; body=$(mktemp "$tmp/XXXXXX")
+  code=$(curl -s --max-time 30 -o "$body" -w '%{http_code}' -X "$1" "$API/rest/v1/$3" -H "apikey: $ANON" \
+    -H 'Content-Type: application/json' -H "Authorization: Bearer $2" ${4:+-d "$4"})
+  printf '%s %s' "$code" "$(cat "$body")"
 }
-same() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: wanted '$2', got '$3'"; fail=1; fi; }
+expect() { # expect <name> <status> <body-substring> <actual>
+  if [[ "$4" == "$2 "*"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: $4"; touch "$tmp/failed"; fi
+}
+same() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: wanted '$2', got '$3'"; touch "$tmp/failed"; fi; }
 sign_in() { # sign_in <who> → token, or nothing
   curl -s -X POST "$API/auth/v1/token?grant_type=password" -H "apikey: $ANON" -H 'Content-Type: application/json' \
     -d "{\"email\":\"staff-$RUN-$1@zynk.local\",\"password\":\"$PASSWORD\"}" |
@@ -62,4 +68,15 @@ edit="{\"user_id\":\"$CASHIER\",\"name\":\"Renamed\",\"role\":\"Manager\",\"bran
 expect "update-staff-user: owner"            200 'updated'  "$(call update-staff-user "$OWNER_TOKEN" "$edit")"
 expect "update-staff-user: cashier refused"  400 'Owner'    "$(call update-staff-user "$CASHIER_TOKEN" "$edit")"
 
-exit $fail
+# ── Bugs 14 and 20, sent the way the app sends its changes ──
+expect "a cashier can't read PINs"           403 '42501'    "$(rest GET "$CASHIER_TOKEN" 'profiles?select=pin_hash')"
+rights='{"role":"Owner","permissions":["void_sales"],"tenant_id":"'$B'"}'
+row() { sql "select role, permissions, tenant_id from profiles where user_id = '$CASHIER'"; }
+before=$(row)
+expect "own rights: accepted, not stuck"     204 ''         "$(rest PATCH "$CASHIER_TOKEN" "profiles?user_id=eq.$CASHIER" "$rights")"
+same   "own rights: nothing changed"         "$before"      "$(row)"
+second="{\"user_id\":\"$CASHIER\",\"tenant_id\":\"$A\",\"role\":\"Owner\"}"
+expect "a second profile: refused"           403 '42501'    "$(rest POST "$CASHIER_TOKEN" profiles "$second")"
+expect "older app's staff edit: not stuck"   204 ''         "$(rest PATCH "$OWNER_TOKEN" "profiles?user_id=eq.$CASHIER" '{"role":"Cashier","permissions":[]}')"
+
+[ ! -e "$tmp/failed" ]
