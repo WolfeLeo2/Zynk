@@ -1838,21 +1838,18 @@ class PowerSyncRepository {
     });
   }
 
-  /// Watch low stock item count
+  /// How many stock rows are low, as in the stock report.
   Stream<int> watchLowStockCount({String? branchId}) {
-    var sql =
-        'SELECT COUNT(*) as count FROM stock WHERE quantity <= reorder_level AND quantity >= 0';
-    final params = <dynamic>[];
-
-    if (branchId != null && branchId != 'all') {
-      sql += ' AND branch_id = ?';
-      params.add(branchId);
-    }
-
-    return _db.watch(sql, parameters: params).map((results) {
-      if (results.isEmpty) return 0;
-      return (results.first['count'] as num).toInt();
-    });
+    final all = branchId == null || branchId == 'all';
+    return _db
+        .watch(
+          'SELECT COUNT(*) AS count FROM stock st '
+          'JOIN products p ON p.id = st.product_id '
+          'WHERE COALESCE(p.is_service, 0) = 0 AND ${lowStockSql('st.')}'
+          '${all ? '' : ' AND st.branch_id = ?'}',
+          parameters: [if (!all) branchId],
+        )
+        .map((rows) => (rows.first['count'] as num).toInt());
   }
 
   /// Watch top selling products (by total quantity sold)
@@ -1938,7 +1935,7 @@ class PowerSyncRepository {
                 AND branch_id = ?
             ),
             stock_scope AS (
-              SELECT st.quantity, st.reorder_level, p.cost_price
+              SELECT st.quantity, st.reorder_level, p.cost_price, p.is_service
               FROM stock st
               LEFT JOIN products p ON p.id = st.product_id
               WHERE st.tenant_id = ?
@@ -1966,7 +1963,7 @@ class PowerSyncRepository {
                 0
               ) AS average_ticket,
               COALESCE(
-                (SELECT COUNT(*) FROM stock_scope WHERE quantity <= reorder_level AND quantity >= 0),
+                (SELECT COUNT(*) FROM stock_scope WHERE ${lowStockSql('')} AND COALESCE(is_service, 0) = 0),
                 0
               ) AS low_stock_count,
               COALESCE(
@@ -2009,7 +2006,7 @@ class PowerSyncRepository {
               AND created_at <= ?
           ),
           stock_scope AS (
-            SELECT st.quantity, st.reorder_level, p.cost_price
+            SELECT st.quantity, st.reorder_level, p.cost_price, p.is_service
             FROM stock st
             LEFT JOIN products p ON p.id = st.product_id
             WHERE st.tenant_id = ?
@@ -2036,7 +2033,7 @@ class PowerSyncRepository {
               0
             ) AS average_ticket,
             COALESCE(
-              (SELECT COUNT(*) FROM stock_scope WHERE quantity <= reorder_level AND quantity >= 0),
+              (SELECT COUNT(*) FROM stock_scope WHERE ${lowStockSql('')} AND COALESCE(is_service, 0) = 0),
               0
             ) AS low_stock_count,
             COALESCE(

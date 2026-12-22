@@ -212,14 +212,6 @@ final todaysOrderCountProvider = StreamProvider.autoDispose<int>((ref) {
   return repo.watchTodaysOrderCount(branchId: branchId);
 });
 
-// Removed average order value provider
-
-final lowStockCountProvider = StreamProvider.autoDispose<int>((ref) {
-  final repo = ref.watch(repositoryProvider);
-  final branchId = ref.watch(currentBranchIdProvider);
-  return repo.watchLowStockCount(branchId: branchId);
-});
-
 final topProductsProvider =
     StreamProvider.autoDispose<List<Map<String, dynamic>>>((ref) {
       final repo = ref.watch(repositoryProvider);
