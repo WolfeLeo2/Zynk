@@ -269,13 +269,9 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
         final newPhone = _customerPhoneCtrl.text.trim();
         if (newName != customer.name || newPhone != (customer.phone ?? '')) {
           await repo.updateCustomer(
-            Customer(
-              id: customer.id,
-              tenantId: customer.tenantId,
-              branchId: customer.branchId,
+            customer.withContact(
               name: newName.isEmpty ? customer.name : newName,
               phone: newPhone.isEmpty ? null : newPhone,
-              email: customer.email,
             ),
           );
         }

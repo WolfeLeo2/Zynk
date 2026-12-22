@@ -190,4 +190,24 @@ void main() {
       expect(service.updated.single.single.unitPrice, 99.5);
     });
   });
+
+  group('a new phone number keeps the credit limit and points', () {
+    for (final (name, screen, button) in [
+      ('on New invoice', create(), 'Submit Invoice'),
+      ('on Edit invoice', edit, 'Save Changes'),
+    ]) {
+      testWidgets(name, (tester) async {
+        await open(tester, screen);
+        await tester.enterText(
+          find.widgetWithText(TextFormField, '0712000412'),
+          '0722000000',
+        );
+        await send(tester, button);
+        final saved = repo.savedCustomers.single;
+        expect(saved.phone, '0722000000');
+        expect(saved.creditLimit, 50000);
+        expect(saved.loyaltyPoints, 40);
+      });
+    }
+  });
 }

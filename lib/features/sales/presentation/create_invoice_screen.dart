@@ -214,13 +214,9 @@ class _CreateInvoiceScreenState extends ConsumerState<CreateInvoiceScreen> {
       final newPhone = _customerPhoneCtrl.text.trim();
       if (newName != widget.customer.name ||
           newPhone != (widget.customer.phone ?? '')) {
-        final updatedCustomer = Customer(
-          id: widget.customer.id,
-          tenantId: widget.customer.tenantId,
-          branchId: widget.customer.branchId,
+        final updatedCustomer = widget.customer.withContact(
           name: newName.isEmpty ? widget.customer.name : newName,
           phone: newPhone.isEmpty ? null : newPhone,
-          email: widget.customer.email,
         );
         await repo.updateCustomer(updatedCustomer);
       }
