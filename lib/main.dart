@@ -10,6 +10,7 @@ import 'core/providers/app_providers.dart';
 import 'core/routes.dart';
 import 'core/widgets/inactivity_detector.dart';
 import 'features/auth/providers/lock_provider.dart';
+import 'shared/widgets/refused_change_notice.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -94,7 +95,9 @@ class _StartupErrorApp extends StatelessWidget {
                   row('SUPABASE_URL', hasSupabaseUrl),
                   row('SUPABASE_ANON_KEY', hasSupabaseKey),
                   row('POWERSYNC_URL', hasPowerSyncUrl),
-                  if (!hasSupabaseUrl || !hasSupabaseKey || !hasPowerSyncUrl) ...[
+                  if (!hasSupabaseUrl ||
+                      !hasSupabaseKey ||
+                      !hasPowerSyncUrl) ...[
                     const SizedBox(height: 16),
                     const Text(
                       'A ✗ means that value was not compiled into this build '
@@ -133,8 +136,9 @@ class _MyAppState extends ConsumerState<MyApp> {
       darkTheme: AppTheme.darkTheme,
       themeMode: themeMode,
       routerConfig: router,
-      builder: (context, child) =>
-          InactivityDetector(child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => RefusedChangeNotice(
+        child: InactivityDetector(child: child ?? const SizedBox.shrink()),
+      ),
     );
   }
 }
