@@ -210,4 +210,20 @@ void main() {
       });
     }
   });
+
+  group('the cart in Sell', () {
+    testWidgets('stays when a cloned invoice is sent', (tester) async {
+      await open(tester, create());
+      await send(tester, 'Submit Invoice');
+      expect(service.created, hasLength(1));
+      expect(container.read(cartProvider).items, hasLength(1));
+    });
+
+    testWidgets('empties when it is what was sent', (tester) async {
+      await open(tester);
+      await send(tester, 'Submit Invoice');
+      expect(service.created.single.single.product, cement);
+      expect(container.read(cartProvider).isEmpty, isTrue);
+    });
+  });
 }

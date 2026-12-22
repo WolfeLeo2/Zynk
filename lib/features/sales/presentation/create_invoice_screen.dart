@@ -234,7 +234,11 @@ class _CreateInvoiceScreenState extends ConsumerState<CreateInvoiceScreen> {
           );
 
       if (mounted) {
-        ref.read(cartProvider.notifier).clear();
+        // A cloned invoice has its own lines and leaves the cart alone.
+        final cart = ref.read(cartProvider.notifier);
+        if (identical(widget.cartItems, ref.read(cartProvider).items)) {
+          cart.clear();
+        }
         context.pop();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Invoice submitted for approval!')),
