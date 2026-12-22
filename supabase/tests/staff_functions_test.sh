@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The staff functions, with real sign-ins, through the local gateway. Makes its
 # own two shops and removes them again, so it is safe on a database in use.
+# Takes about 2 minutes: the local runtime starts a worker for every request,
+# and drops requests when many are sent at once.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -83,18 +85,16 @@ expect "older app's staff edit: not stuck"   204 ''         "$(rest PATCH "$OWNE
 status() { printf '{"userId":"%s","status":"%s"}' "$1" "$2"; }
 state() { sql "select p.status, u.banned_until is not null and u.banned_until > now() from profiles p
   join auth.users u on u.id = p.user_id where p.user_id = '$1'"; }
-# Each takes a few seconds to start, so the refusals run together.
 CO_OWNER=$(person coowner "$A" Owner)
-expect "block: other shop refused"           403 'not in your shop' "$(call manage-user-status "$OWNER_TOKEN" "$(status "$OTHER" blocked)")" &
-expect "edit: other shop refused"            403 'not in your shop' "$(call update-staff-user "$OWNER_TOKEN" "${edit/$CASHIER/$OTHER}")" &
-expect "block: by a cashier refused"         403 'Owner'    "$(call manage-user-status "$CASHIER_TOKEN" "$(status "$OTHER" blocked)")" &
-expect "block: without signing in refused"   401 ''         "$(call manage-user-status "$ANON" "$(status "$CASHIER" blocked)")" &
-expect "block: yourself refused"             403 'yourself' "$(call manage-user-status "$OWNER_TOKEN" "$(status "$OWNER" blocked)")" &
-expect "block: another Owner refused"        403 'Owner'    "$(call manage-user-status "$OWNER_TOKEN" "$(status "$CO_OWNER" blocked)")" &
-expect "edit: another Owner refused"         403 'Owner'    "$(call update-staff-user "$OWNER_TOKEN" "${edit/$CASHIER/$CO_OWNER}")" &
-expect "edit: can't make someone Owner"      400 'role'     "$(call update-staff-user "$OWNER_TOKEN" "${edit/Manager/Owner}")" &
-expect "block: unknown status refused"       400 'status'   "$(call manage-user-status "$OWNER_TOKEN" "$(status "$CASHIER" gone)")" &
-wait
+expect "block: other shop refused"           403 'not in your shop' "$(call manage-user-status "$OWNER_TOKEN" "$(status "$OTHER" blocked)")"
+expect "edit: other shop refused"            403 'not in your shop' "$(call update-staff-user "$OWNER_TOKEN" "${edit/$CASHIER/$OTHER}")"
+expect "block: by a cashier refused"         403 'Owner'    "$(call manage-user-status "$CASHIER_TOKEN" "$(status "$OTHER" blocked)")"
+expect "block: without signing in refused"   401 ''         "$(call manage-user-status "$ANON" "$(status "$CASHIER" blocked)")"
+expect "block: yourself refused"             403 'yourself' "$(call manage-user-status "$OWNER_TOKEN" "$(status "$OWNER" blocked)")"
+expect "block: another Owner refused"        403 'Owner'    "$(call manage-user-status "$OWNER_TOKEN" "$(status "$CO_OWNER" blocked)")"
+expect "edit: another Owner refused"         403 'Owner'    "$(call update-staff-user "$OWNER_TOKEN" "${edit/$CASHIER/$CO_OWNER}")"
+expect "edit: can't make someone Owner"      400 'role'     "$(call update-staff-user "$OWNER_TOKEN" "${edit/Manager/Owner}")"
+expect "block: unknown status refused"       400 'status'   "$(call manage-user-status "$OWNER_TOKEN" "$(status "$CASHIER" gone)")"
 same   "block: other shop unchanged"         'active|f'     "$(state "$OTHER")"
 same   "edit: other shop's sign-in the same" ''             "$(sql "select raw_user_meta_data->>'display_name' from auth.users where id = '$OTHER'")"
 for s in blocked inactive deleted; do
@@ -107,5 +107,15 @@ same   "active again: can sign in"           'active|f/yes' "$(state "$CASHIER")
 sql "update profiles set status = 'blocked' where user_id = '$OWNER'"
 expect "a blocked Owner can't manage staff"  403 'Owner'    "$(call manage-user-status "$OWNER_TOKEN" "$(status "$CASHIER" blocked)")"
 sql "update profiles set status = 'active' where user_id = '$OWNER'"
+
+# ── Bug 16: an Owner's staff changes are saved ──
+expect "edit: accepted"                      200 'updated'  "$(call update-staff-user "$OWNER_TOKEN" "$edit")"
+same   "edit: everything is saved" "Renamed|Manager|[\"void_sales\"]|$A_BRANCH|0700|Here" \
+  "$(sql "select display_name, role, permissions, branch_id, phone, address from profiles where user_id = '$CASHIER'")"
+B_BRANCH=$(sql "insert into branches (tenant_id, name) values ('$B', 'Main') returning id")
+expect "edit: another shop's branch refused" 400 'branch'   "$(call update-staff-user "$OWNER_TOKEN" "${edit//$A_BRANCH/$B_BRANCH}")"
+expect "edit: no role refused"               400 'role'     "$(call update-staff-user "$OWNER_TOKEN" "${edit/\"role\":\"Manager\",/}")"
+expect "edit: bad permissions refused"       400 'permissions' "$(call update-staff-user "$OWNER_TOKEN" "${edit/\[\"void_sales\"\]/\"all\"}")"
+same   "edit: refusals changed nothing"      "Manager|$A_BRANCH" "$(sql "select role, branch_id from profiles where user_id = '$CASHIER'")"
 
 [ ! -e "$tmp/failed" ]

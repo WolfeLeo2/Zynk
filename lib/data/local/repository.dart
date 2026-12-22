@@ -88,28 +88,20 @@ class PowerSyncRepository {
     ]);
   }
 
-  /// Updates a user profile's status (active, inactive, deleted).
-  /// This also invokes the 'manage-user-status' Edge Function to ban/unban the user in Supabase Auth.
+  /// Blocks, unblocks or removes someone. The server saves it and stops or
+  /// allows their sign-in, then it syncs back here.
   Future<void> updateProfileStatus({
     required String userId,
     required ProfileStatus status,
-  }) async {
-    final statusStr = status.name;
-    // 1. Invoke Edge Function for Auth-level ban/unban
+  }) =>
+      _invoke('manage-user-status', {'userId': userId, 'status': status.name});
+
+  Future<void> _invoke(String name, Map<String, dynamic> body) async {
     try {
-      await Supabase.instance.client.functions.invoke(
-        'manage-user-status',
-        body: {'userId': userId, 'status': statusStr},
-      );
+      await Supabase.instance.client.functions.invoke(name, body: body);
     } on FunctionException catch (e) {
       throw Exception(friendlyError(e));
     }
-
-    // 2. Update local DB status (PowerSync will sync this)
-    await _db.execute(
-      'UPDATE profiles SET status = ?, updated_at = ? WHERE user_id = ?',
-      [statusStr, DateTime.now().toIso8601String(), userId],
-    );
   }
 
   Stream<List<String>> watchProfileBranchIds(String profileId) {
@@ -139,58 +131,40 @@ class PowerSyncRepository {
     );
   }
 
-  /// Updates a staff member's profile fields and replaces their branch assignments.
-  Future<void> updateStaffProfile({
+  /// The server saves the person and their rights. Once it has, their branches
+  /// are replaced here and sent like any other change.
+  Future<void> updateStaff({
     required String profileId,
     required String userId,
     required String tenantId,
-    required String displayName,
+    required String name,
     required String role,
-    required String permissions,
-    required String primaryBranchId,
+    required List<String> permissions,
     required List<String> branchIds,
     String? phone,
     String? address,
   }) async {
-    await _db.writeTransaction((tx) async {
-      // 1. Update the profiles row
-      await tx.execute(
-        '''UPDATE profiles SET
-            display_name = ?,
-            role = ?,
-            permissions = ?,
-            branch_id = ?,
-            phone = ?,
-            address = ?,
-            updated_at = ?
-           WHERE user_id = ?''',
-        [
-          displayName,
-          role,
-          permissions,
-          primaryBranchId,
-          phone,
-          address,
-          DateTime.now().toIso8601String(),
-          userId,
-        ],
-      );
+    await _invoke('update-staff-user', {
+      'user_id': userId,
+      'name': name,
+      'role': role,
+      'branch_id': branchIds.first,
+      'branch_ids': branchIds,
+      'permissions': permissions,
+      'phone': phone,
+      'address': address,
+    });
 
-      // 2. Clear old branch assignments then re-insert
+    await _db.writeTransaction((tx) async {
       await tx.execute('DELETE FROM profile_branches WHERE profile_id = ?', [
         profileId,
       ]);
-
       for (final branchId in branchIds) {
-        final deterministicId = const Uuid().v5(
-          _profileBranchNamespace,
-          '$profileId:$branchId',
-        );
         await tx.execute(
           '''INSERT INTO profile_branches (id, tenant_id, profile_id, branch_id, created_at)
              VALUES (?, ?, ?, ?, ?)''',
           [
-            deterministicId,
+            const Uuid().v5(_profileBranchNamespace, '$profileId:$branchId'),
             tenantId,
             profileId,
             branchId,
@@ -199,36 +173,6 @@ class PowerSyncRepository {
         );
       }
     });
-  }
-
-  /// Invokes the 'update-staff-user' Edge Function to sync Auth metadata and permissions.
-  Future<void> updateStaffRemote({
-    required String userId,
-    required String name,
-    required String role,
-    required String primaryBranchId,
-    required List<String> branchIds,
-    required List<String> permissions,
-    String? phone,
-    String? address,
-  }) async {
-    try {
-      await Supabase.instance.client.functions.invoke(
-        'update-staff-user',
-        body: {
-          'user_id': userId,
-          'name': name,
-          'role': role,
-          'branch_id': primaryBranchId,
-          'branch_ids': branchIds,
-          'permissions': permissions,
-          'phone': phone,
-          'address': address,
-        },
-      );
-    } on FunctionException catch (e) {
-      throw Exception(friendlyError(e));
-    }
   }
 
   Future<void> updateTenant(
