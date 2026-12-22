@@ -66,7 +66,7 @@ expect "reset-staff-password: other shop"    400 'Unauthorized' "$(call reset-st
 CASHIER_TOKEN=$(sign_in cashier) # The reset ended the first sign-in.
 edit="{\"user_id\":\"$CASHIER\",\"name\":\"Renamed\",\"role\":\"Manager\",\"branch_id\":\"$A_BRANCH\",\"branch_ids\":[\"$A_BRANCH\"],\"permissions\":[\"void_sales\"],\"phone\":\"0700\",\"address\":\"Here\"}"
 expect "update-staff-user: owner"            200 'updated'  "$(call update-staff-user "$OWNER_TOKEN" "$edit")"
-expect "update-staff-user: cashier refused"  400 'Owner'    "$(call update-staff-user "$CASHIER_TOKEN" "$edit")"
+expect "update-staff-user: cashier refused"  403 'Owner'    "$(call update-staff-user "$CASHIER_TOKEN" "$edit")"
 
 # ── Bugs 14 and 20, sent the way the app sends its changes ──
 expect "a cashier can't read PINs"           403 '42501'    "$(rest GET "$CASHIER_TOKEN" 'profiles?select=pin_hash')"
@@ -78,5 +78,34 @@ same   "own rights: nothing changed"         "$before"      "$(row)"
 second="{\"user_id\":\"$CASHIER\",\"tenant_id\":\"$A\",\"role\":\"Owner\"}"
 expect "a second profile: refused"           403 '42501'    "$(rest POST "$CASHIER_TOKEN" profiles "$second")"
 expect "older app's staff edit: not stuck"   204 ''         "$(rest PATCH "$OWNER_TOKEN" "profiles?user_id=eq.$CASHIER" '{"role":"Cashier","permissions":[]}')"
+
+# ── Bug 15: only an Owner of the same shop, and never an Owner or yourself ──
+status() { printf '{"userId":"%s","status":"%s"}' "$1" "$2"; }
+state() { sql "select p.status, u.banned_until is not null and u.banned_until > now() from profiles p
+  join auth.users u on u.id = p.user_id where p.user_id = '$1'"; }
+# Each takes a few seconds to start, so the refusals run together.
+CO_OWNER=$(person coowner "$A" Owner)
+expect "block: other shop refused"           403 'not in your shop' "$(call manage-user-status "$OWNER_TOKEN" "$(status "$OTHER" blocked)")" &
+expect "edit: other shop refused"            403 'not in your shop' "$(call update-staff-user "$OWNER_TOKEN" "${edit/$CASHIER/$OTHER}")" &
+expect "block: by a cashier refused"         403 'Owner'    "$(call manage-user-status "$CASHIER_TOKEN" "$(status "$OTHER" blocked)")" &
+expect "block: without signing in refused"   401 ''         "$(call manage-user-status "$ANON" "$(status "$CASHIER" blocked)")" &
+expect "block: yourself refused"             403 'yourself' "$(call manage-user-status "$OWNER_TOKEN" "$(status "$OWNER" blocked)")" &
+expect "block: another Owner refused"        403 'Owner'    "$(call manage-user-status "$OWNER_TOKEN" "$(status "$CO_OWNER" blocked)")" &
+expect "edit: another Owner refused"         403 'Owner'    "$(call update-staff-user "$OWNER_TOKEN" "${edit/$CASHIER/$CO_OWNER}")" &
+expect "edit: can't make someone Owner"      400 'role'     "$(call update-staff-user "$OWNER_TOKEN" "${edit/Manager/Owner}")" &
+expect "block: unknown status refused"       400 'status'   "$(call manage-user-status "$OWNER_TOKEN" "$(status "$CASHIER" gone)")" &
+wait
+same   "block: other shop unchanged"         'active|f'     "$(state "$OTHER")"
+same   "edit: other shop's sign-in the same" ''             "$(sql "select raw_user_meta_data->>'display_name' from auth.users where id = '$OTHER'")"
+for s in blocked inactive deleted; do
+  expect "$s: saved"                         200 'success'  "$(call manage-user-status "$OWNER_TOKEN" "$(status "$CASHIER" $s)")"
+  same   "$s: sign-in is stopped"            "$s|t/"        "$(state "$CASHIER")/$(sign_in cashier)"
+done
+expect "active again"                        200 'success'  "$(call manage-user-status "$OWNER_TOKEN" "$(status "$CASHIER" active)")"
+same   "active again: can sign in"           'active|f/yes' "$(state "$CASHIER")/$([ -n "$(sign_in cashier)" ] && echo yes)"
+# A blocked Owner's token still works for up to an hour. It must not manage anyone.
+sql "update profiles set status = 'blocked' where user_id = '$OWNER'"
+expect "a blocked Owner can't manage staff"  403 'Owner'    "$(call manage-user-status "$OWNER_TOKEN" "$(status "$CASHIER" blocked)")"
+sql "update profiles set status = 'active' where user_id = '$OWNER'"
 
 [ ! -e "$tmp/failed" ]
