@@ -9,6 +9,8 @@ import 'package:zynk/core/models/schema_models.dart';
 import 'package:zynk/core/models/sales_models.dart';
 import 'package:zynk/core/models/customer_model.dart';
 import 'package:zynk/core/models/staff_model.dart';
+import 'package:zynk/data/local/dashboard_queries.dart';
+import 'package:zynk/features/dashboard/domain/day_money.dart';
 
 class PowerSyncRepository {
   final PowerSyncDatabase _db;
@@ -662,29 +664,49 @@ class PowerSyncRepository {
     };
   }
 
-  Stream<List<Map<String, dynamic>>> watchLowStockProducts({
+  Stream<List<LowStockItem>> watchLowStockProducts({
     required String tenantId,
     String? branchId,
+    int limit = 5,
   }) {
-    String branchFilter = '';
-    final params = <dynamic>[tenantId];
-    if (branchId != null && branchId != 'all') {
-      branchFilter = ' AND st.branch_id = ?';
-      params.add(branchId);
-    }
-
+    final q = lowStockQuery(
+      tenantId: tenantId,
+      branchId: branchId,
+      limit: limit,
+    );
     return _db
-        .watch('''
-      SELECT p.id, p.name, p.image_url, st.quantity, st.reorder_level 
-      FROM products p
-      JOIN stock st ON p.id = st.product_id
-      WHERE st.tenant_id = ? $branchFilter
-        AND st.quantity <= st.reorder_level
-        AND st.quantity >= 0
-      ORDER BY st.quantity ASC
-      LIMIT 20
-    ''', parameters: params)
-        .map((results) => results.toList());
+        .watch(q.sql, parameters: q.args)
+        .map((rows) => rows.map(lowStockItem).toList());
+  }
+
+  /// Payments and expenses for the fourteen local days ending [today].
+  Stream<({List<MoneyEntry> payments, List<MoneyEntry> expenses})>
+  watchDashboardMoney({
+    required String tenantId,
+    String? branchId,
+    required DateTime today,
+  }) {
+    final q = dashboardMoneyQuery(
+      tenantId: tenantId,
+      branchId: branchId,
+      today: today,
+    );
+    return _db.watch(q.sql, parameters: q.args).map(dashboardMoney);
+  }
+
+  Stream<int> watchSalesSince({
+    required String tenantId,
+    String? branchId,
+    required DateTime since,
+  }) {
+    final q = salesSinceQuery(
+      tenantId: tenantId,
+      branchId: branchId,
+      since: since,
+    );
+    return _db
+        .watch(q.sql, parameters: q.args)
+        .map((rows) => rows.first['count'] as int);
   }
 
   Stream<List<StockAdjustment>> watchProductStockHistory(
@@ -1639,7 +1661,9 @@ class PowerSyncRepository {
       params.add(tenantId);
     }
     sql += ' ORDER BY created_at DESC';
-    return _db.watch(sql, parameters: params).map(
+    return _db
+        .watch(sql, parameters: params)
+        .map(
           (rows) => rows.map((row) {
             // `items` is a jsonb column PowerSync surfaces as a TEXT string;
             // decode it so CreditNote.fromMap's List parse doesn't throw.
@@ -2402,162 +2426,6 @@ class PowerSyncRepository {
     ''';
 
     return _db.watch(sql, parameters: params).map((rows) => rows.toList());
-  }
-
-  /// Snapshot-aware KPI row for today's dashboard metrics.
-  /// If today's snapshot does not exist, this falls back to transactional data.
-  Stream<Map<String, dynamic>> watchTodayKpiSnapshotSmart({
-    required String tenantId,
-    String? branchId,
-  }) {
-    final todayDate = DateTime.now().toUtc().toIso8601String().substring(0, 10);
-    final todayStartTs = '${todayDate}T00:00:00';
-
-    if (branchId != null && branchId != 'all') {
-      return _db
-          .watch(
-            '''
-            WITH snap AS (
-              SELECT
-                COALESCE(SUM(orders_count), 0) AS orders_count,
-                COALESCE(SUM(gross_sales), 0) AS gross_sales,
-                COALESCE(SUM(payments_collected), 0) AS payments_collected,
-                COALESCE(SUM(pending_approval_count), 0) AS pending_approval_count,
-                COALESCE(SUM(low_stock_count), 0) AS low_stock_count,
-                COALESCE(SUM(inventory_value), 0) AS inventory_value,
-                COUNT(*) AS row_count
-              FROM daily_kpi_snapshots
-              WHERE tenant_id = ?
-                AND branch_id = ?
-                AND snapshot_date = ?
-            ),
-            raw_sales AS (
-              SELECT
-                COUNT(*) FILTER (
-                  WHERE status NOT IN ('draft', 'voided', 'rejected', 'pending_approval')
-                ) AS orders_count,
-                COALESCE(
-                  SUM(CASE WHEN status NOT IN ('draft', 'voided', 'rejected') THEN grand_total ELSE 0 END),
-                  0
-                ) AS gross_sales,
-                COUNT(*) FILTER (WHERE status = 'pending_approval') AS pending_approval_count
-              FROM sales
-              WHERE tenant_id = ?
-                AND branch_id = ?
-                AND created_at >= ?
-            ),
-            raw_payments AS (
-              SELECT COALESCE(SUM(amount), 0) AS payments_collected
-              FROM sale_payments
-              WHERE tenant_id = ?
-                AND branch_id = ?
-                AND created_at >= ?
-            ),
-            raw_stock AS (
-              SELECT
-                COUNT(*) FILTER (WHERE quantity <= reorder_level AND quantity >= 0) AS low_stock_count,
-                COALESCE(
-                  SUM(CASE WHEN st.quantity > 0 THEN st.quantity * COALESCE(p.cost_price, 0) ELSE 0 END),
-                  0
-                ) AS inventory_value
-              FROM stock st
-              LEFT JOIN products p ON p.id = st.product_id
-              WHERE st.tenant_id = ?
-                AND st.branch_id = ?
-            )
-            SELECT
-              CASE WHEN snap.row_count > 0 THEN snap.orders_count ELSE raw_sales.orders_count END AS orders_count,
-              CASE WHEN snap.row_count > 0 THEN snap.gross_sales ELSE raw_sales.gross_sales END AS gross_sales,
-              CASE WHEN snap.row_count > 0 THEN snap.payments_collected ELSE raw_payments.payments_collected END AS payments_collected,
-              CASE WHEN snap.row_count > 0 THEN snap.pending_approval_count ELSE raw_sales.pending_approval_count END AS pending_approval_count,
-              CASE WHEN snap.row_count > 0 THEN snap.low_stock_count ELSE raw_stock.low_stock_count END AS low_stock_count,
-              CASE WHEN snap.row_count > 0 THEN snap.inventory_value ELSE raw_stock.inventory_value END AS inventory_value
-            FROM snap, raw_sales, raw_payments, raw_stock
-            ''',
-            parameters: [
-              tenantId,
-              branchId,
-              todayDate,
-              tenantId,
-              branchId,
-              todayStartTs,
-              tenantId,
-              branchId,
-              todayStartTs,
-              tenantId,
-              branchId,
-            ],
-          )
-          .map((rows) => rows.isEmpty ? <String, dynamic>{} : rows.first);
-    }
-
-    return _db
-        .watch(
-          '''
-          WITH snap AS (
-            SELECT
-              COALESCE(SUM(orders_count), 0) AS orders_count,
-              COALESCE(SUM(gross_sales), 0) AS gross_sales,
-              COALESCE(SUM(payments_collected), 0) AS payments_collected,
-              COALESCE(SUM(pending_approval_count), 0) AS pending_approval_count,
-              COALESCE(SUM(low_stock_count), 0) AS low_stock_count,
-              COALESCE(SUM(inventory_value), 0) AS inventory_value,
-              COUNT(*) AS row_count
-            FROM daily_kpi_snapshots
-            WHERE tenant_id = ?
-              AND snapshot_date = ?
-          ),
-          raw_sales AS (
-            SELECT
-              COUNT(*) FILTER (
-                WHERE status NOT IN ('draft', 'voided', 'rejected', 'pending_approval')
-              ) AS orders_count,
-              COALESCE(
-                SUM(CASE WHEN status NOT IN ('draft', 'voided', 'rejected') THEN grand_total ELSE 0 END),
-                0
-              ) AS gross_sales,
-              COUNT(*) FILTER (WHERE status = 'pending_approval') AS pending_approval_count
-            FROM sales
-            WHERE tenant_id = ?
-              AND created_at >= ?
-          ),
-          raw_payments AS (
-            SELECT COALESCE(SUM(amount), 0) AS payments_collected
-            FROM sale_payments
-            WHERE tenant_id = ?
-              AND created_at >= ?
-          ),
-          raw_stock AS (
-            SELECT
-              COUNT(*) FILTER (WHERE quantity <= reorder_level AND quantity >= 0) AS low_stock_count,
-              COALESCE(
-                SUM(CASE WHEN st.quantity > 0 THEN st.quantity * COALESCE(p.cost_price, 0) ELSE 0 END),
-                0
-              ) AS inventory_value
-            FROM stock st
-            LEFT JOIN products p ON p.id = st.product_id
-            WHERE st.tenant_id = ?
-          )
-          SELECT
-            CASE WHEN snap.row_count > 0 THEN snap.orders_count ELSE raw_sales.orders_count END AS orders_count,
-            CASE WHEN snap.row_count > 0 THEN snap.gross_sales ELSE raw_sales.gross_sales END AS gross_sales,
-            CASE WHEN snap.row_count > 0 THEN snap.payments_collected ELSE raw_payments.payments_collected END AS payments_collected,
-            CASE WHEN snap.row_count > 0 THEN snap.pending_approval_count ELSE raw_sales.pending_approval_count END AS pending_approval_count,
-            CASE WHEN snap.row_count > 0 THEN snap.low_stock_count ELSE raw_stock.low_stock_count END AS low_stock_count,
-            CASE WHEN snap.row_count > 0 THEN snap.inventory_value ELSE raw_stock.inventory_value END AS inventory_value
-          FROM snap, raw_sales, raw_payments, raw_stock
-          ''',
-          parameters: [
-            tenantId,
-            todayDate,
-            tenantId,
-            todayStartTs,
-            tenantId,
-            todayStartTs,
-            tenantId,
-          ],
-        )
-        .map((rows) => rows.isEmpty ? <String, dynamic>{} : rows.first);
   }
 
   Stream<SyncStatus> get syncStatus => _db.statusStream;

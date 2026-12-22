@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
+import 'package:zynk/core/utils/quantity.dart';
 import 'package:zynk/features/dashboard/providers/dashboard_providers.dart';
 import 'package:zynk/features/dashboard/presentation/widgets/metric_cards.dart';
 import 'package:zynk/features/dashboard/presentation/widgets/orders_list.dart';
@@ -127,7 +128,7 @@ class _StaffDesktopMetricsGrid extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colorScheme = Theme.of(context).colorScheme;
-    final ordersAsync = ref.watch(todaysOrderCountProvider);
+    final ordersAsync = ref.watch(salesTodayCountProvider);
     final pendingAsync = ref.watch(pendingApprovalsCountProvider);
     final lowStockAsync = ref.watch(lowStockCountProvider);
 
@@ -190,7 +191,7 @@ class _StaffMobileMetricsGrid extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colorScheme = Theme.of(context).colorScheme;
-    final ordersAsync = ref.watch(todaysOrderCountProvider);
+    final ordersAsync = ref.watch(salesTodayCountProvider);
     final pendingAsync = ref.watch(pendingApprovalsCountProvider);
     final lowStockAsync = ref.watch(lowStockCountProvider);
 
@@ -372,7 +373,7 @@ class _LowStockList extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colorScheme = Theme.of(context).colorScheme;
-    final lowStockAsync = ref.watch(lowStockProductsProvider);
+    final lowStockAsync = ref.watch(lowStockProvider);
     final isDesktop = MediaQuery.of(context).size.width >= 1024;
 
     return Container(
@@ -417,8 +418,6 @@ class _LowStockList extends ConsumerWidget {
                 itemCount: products.length,
                 itemBuilder: (context, index) {
                   final p = products[index];
-                  final qty = (p['quantity'] as num?)?.toInt() ?? 0;
-                  final reorder = (p['reorder_level'] as num?)?.toInt() ?? 0;
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: Row(
@@ -444,7 +443,7 @@ class _LowStockList extends ConsumerWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                p['name']?.toString() ?? 'Unknown',
+                                p.name,
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -452,7 +451,7 @@ class _LowStockList extends ConsumerWidget {
                                 overflow: TextOverflow.ellipsis,
                               ),
                               Text(
-                                'Reorder level: $reorder',
+                                p.branchName ?? '',
                                 style: TextStyle(
                                   color: colorScheme.onSurfaceVariant,
                                   fontSize: 12,
@@ -471,7 +470,7 @@ class _LowStockList extends ConsumerWidget {
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
-                            '$qty left',
+                            '${formatQty(p.quantity)} left',
                             style: TextStyle(
                               color: colorScheme.error,
                               fontWeight: FontWeight.bold,
@@ -489,7 +488,7 @@ class _LowStockList extends ConsumerWidget {
             error: (e, st) => ErrorState(
               colorScheme: colorScheme,
               message: 'Failed to load low stock items',
-              onRetry: () => ref.invalidate(lowStockProductsProvider),
+              onRetry: () => ref.invalidate(lowStockProvider),
             ),
           ),
         ],

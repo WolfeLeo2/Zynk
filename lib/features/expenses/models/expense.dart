@@ -5,7 +5,7 @@ part 'expense.g.dart';
 DateTime? _dateFromAny(dynamic value) {
   if (value == null) return null;
   if (value is DateTime) return value;
-  return DateTime.tryParse(value.toString());
+  return DateTime.tryParse(value.toString())?.toLocal();
 }
 
 String? _dateToIso(DateTime? value) => value?.toIso8601String();
