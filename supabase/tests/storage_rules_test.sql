@@ -4,6 +4,9 @@
 begin;
 insert into storage.buckets (id, name, public) values
   ('logos', 'logos', true), ('product-images', 'product-images', true) on conflict do nothing;
+drop policy if exists "A shop uploads its own logo" on storage.objects;
+drop policy if exists "A shop replaces its own logo" on storage.objects;
+drop policy if exists "A shop uploads its own product photos" on storage.objects;
 drop policy if exists "Allow authenticated users to upload logos" on storage.objects;
 drop policy if exists "Allow authenticated users to update logos" on storage.objects;
 drop policy if exists "Allow authenticated users to upload product images" on storage.objects;
