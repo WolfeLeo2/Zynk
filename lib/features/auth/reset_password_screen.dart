@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:zynk/core/services/auth_service.dart';
+import 'package:zynk/features/auth/presentation/sign_out.dart';
 
 class ResetPasswordScreen extends ConsumerStatefulWidget {
   const ResetPasswordScreen({super.key});
@@ -45,7 +46,8 @@ class _ResetPasswordScreenState extends ConsumerState<ResetPasswordScreen> {
           ),
         );
         // Now sign out, which will trigger the GoRouter redirect to /login
-        await ref.read(authServiceProvider).signOut();
+        final left = await signOutSafely(context, ref, ask: false);
+        if (!left && mounted) context.go('/');
       }
     } catch (e) {
       if (mounted) {

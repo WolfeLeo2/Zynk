@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:zynk/core/providers/app_providers.dart';
 import 'package:zynk/core/services/auth_service.dart';
+import 'package:zynk/features/auth/presentation/sign_out.dart';
 import 'package:zynk/features/auth/providers/lock_provider.dart';
 
 /// PIN entry shown when the app is locked. The active device session stays
@@ -139,7 +140,7 @@ class _LockScreenState extends ConsumerState<LockScreen> {
                   TextButton(
                     onPressed: _loading
                         ? null
-                        : () => ref.read(authServiceProvider).signOut(),
+                        : () => signOutSafely(context, ref, ask: false),
                     child: const Text('Sign out & use password'),
                   ),
                 ],

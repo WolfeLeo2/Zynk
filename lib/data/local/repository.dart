@@ -43,6 +43,22 @@ class PowerSyncRepository {
     await _db.disconnectAndClear();
   }
 
+  /// Changes made on this device that the server does not have yet.
+  Future<int> unsentChanges() async => (await _db.getUploadQueueStats()).count;
+
+  /// Sync sends them by itself, so this only waits. Returns how many are left.
+  Future<int> waitUntilSent({
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final clock = Stopwatch()..start();
+    var left = await unsentChanges();
+    while (left > 0 && clock.elapsed < timeout) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      left = await unsentChanges();
+    }
+    return left;
+  }
+
   // --- Profiles ---
   Stream<Profile?> watchProfile(String userId) {
     return _db
