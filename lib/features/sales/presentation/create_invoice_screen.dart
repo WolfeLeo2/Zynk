@@ -591,7 +591,7 @@ class _EditableInvoiceItem {
     // Price is per box (sqm items) or per piece; quantity is boxes/pieces and
     // may be fractional (0.5 = a half unit).
     priceCtr = TextEditingController(
-      text: originalItem.effectivePrice.toStringAsFixed(0),
+      text: formatQtyInput(originalItem.effectivePrice),
     );
     qtyCtr = TextEditingController(text: formatQtyInput(originalItem.quantity));
   }
@@ -714,8 +714,14 @@ class _EditableItemRow extends StatelessWidget {
                       borderRadius: BorderRadius.circular(8),
                     ),
                   ),
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(
+                      RegExp(r'^\d*\.?\d{0,2}'),
+                    ),
+                  ],
                   validator: (v) {
                     final qty = double.tryParse(v ?? '');
                     if (qty == null || qty <= 0) return 'Invalid';

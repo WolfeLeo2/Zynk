@@ -782,8 +782,14 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                   ),
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(
+                      RegExp(r'^\d*\.?\d{0,2}'),
+                    ),
+                  ],
                   validator: (v) {
                     final qty = double.tryParse(v ?? '');
                     if (qty == null || qty <= 0) return 'Invalid';
@@ -912,7 +918,7 @@ class _EditableSaleItem {
     // Quantity is whole boxes/pieces; price is per box (sqm) / per piece.
     // Stored unit_price is already per box, so no conversion on load.
     qtyCtr = TextEditingController(text: formatQtyInput(initialQty));
-    priceCtr = TextEditingController(text: initialPrice.toStringAsFixed(0));
+    priceCtr = TextEditingController(text: formatQtyInput(initialPrice));
   }
 
   double get _enteredPrice =>
