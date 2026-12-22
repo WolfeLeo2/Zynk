@@ -79,6 +79,11 @@ WHERE ${scope.sql} AND julianday(created_at) >= julianday(?)
   );
 }
 
+/// `isLow` from `quantity.dart`, for a stock table named by [prefix].
+String lowStockSql(String prefix) =>
+    '${prefix}quantity <= CASE WHEN ${prefix}reorder_level > 0 '
+    'THEN ${prefix}reorder_level ELSE 5 END';
+
 SqlQuery lowStockQuery({
   required String tenantId,
   String? branchId,
@@ -95,7 +100,7 @@ JOIN products p ON p.id = st.product_id
 LEFT JOIN categories c ON c.id = p.category_id
 LEFT JOIN branches b ON b.id = st.branch_id
 LEFT JOIN units_of_measurement u ON u.id = p.uom_id
-WHERE ${scope.sql} AND st.quantity <= st.reorder_level
+WHERE ${scope.sql} AND ${lowStockSql('st.')}
   AND COALESCE(p.is_service, 0) = 0
 ORDER BY st.quantity, p.name
 LIMIT ?''',

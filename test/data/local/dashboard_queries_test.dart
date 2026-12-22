@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:zynk/core/utils/quantity.dart';
 import 'package:zynk/data/local/dashboard_queries.dart';
 import 'package:zynk/features/dashboard/domain/day_money.dart';
 import 'package:zynk/features/expenses/data/expenses_repository.dart';
@@ -178,5 +179,33 @@ void main() {
       quantity: -2.0,
       price: 750.0,
     ));
+  });
+
+  test('low means the level when one is set, otherwise 5', () {
+    const cases = <(num, int?, bool)>[
+      (4, 0, true),
+      (5, null, true),
+      (5.5, 0, false),
+      (6, 0, false),
+      (8, 10, true),
+      (4, 3, false),
+      (0, 0, true),
+    ];
+    for (final (i, (quantity, level, _)) in cases.indexed) {
+      insert(db, 'products', {'id': 'i$i', 'tenant_id': 't1', 'name': 'i$i'});
+      insert(db, 'stock', {
+        'id': 's$i',
+        'tenant_id': 't1',
+        'product_id': 'i$i',
+        'quantity': quantity,
+        'reorder_level': level,
+      });
+    }
+    final q = lowStockQuery(tenantId: 't1', limit: 10);
+    final listed = db.select(q.sql, q.args).map((row) => row['id']).toSet();
+    for (final (i, (quantity, level, low)) in cases.indexed) {
+      expect(isLow(quantity, level), low, reason: '$quantity of $level');
+      expect(listed.contains('i$i'), low, reason: '$quantity of $level in SQL');
+    }
   });
 }
