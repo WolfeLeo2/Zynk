@@ -14,7 +14,7 @@ FUNCTIONS=${FUNCTIONS_URL:-$API/functions/v1}
 sql() { psql "$DB" -qAt -c "$1"; }
 
 cleanup() {
-  for t in sale_approvals sale_payments sale_items sales stock products profiles branches; do
+  for t in credit_notes sale_approvals sale_payments sale_items sales stock products profiles branches; do
     sql "delete from $t where tenant_id in (select id from tenants where name = 'sale-$RUN')" || true
   done
   sql "delete from tenants where name = 'sale-$RUN'; delete from auth.users where email like 'sale-$RUN-%'" || true
@@ -105,5 +105,18 @@ act "$OWNER_TOKEN" unapprove_sale "$U" > "$tmp/one" & act "$APPROVER_TOKEN" unap
 same   "unapprove: two at once, one works"   "1"            "$(grep -l '^200' "$tmp/one" "$tmp/two" | wc -l | tr -d ' ')"
 same   "unapprove: the goods are back, once" "$HELD"        "$(held)"
 same   "unapprove: the payment stays"        "pending_approval|40|partially_paid||1|1" "$(row "$U")"
+
+# ── An invoice with a credit note stays whole ──
+note() { sql "insert into credit_notes (tenant_id, branch_id, credit_number, reason, total, status, original_sale_id, applied_to_sale_id)
+  values ('$SHOP', '$BRANCH', 'CN-' || gen_random_uuid(), 'Broken', 25, '$1', '$2', $3)"; }
+C=$(invoice approved); act "$OWNER_TOKEN" fulfill_sale "$C" > /dev/null; note pending_approval "$C" null
+D=$(invoice approved); act "$OWNER_TOKEN" fulfill_sale "$D" > /dev/null; note applied "$C" "'$D'"; HELD=$(held)
+expect "delete: refused with a credit note"  500 'credit note' "$(act "$REMOVER_TOKEN" delete_sale "$C")"
+expect "delete: refused where one was used"  500 'credit note' "$(act "$REMOVER_TOKEN" delete_sale "$D")"
+same   "delete: both keep their items"       "approved|0|unpaid||0|1 approved|0|unpaid||0|1" "$(row "$C") $(row "$D")"
+same   "delete: no stock moved for either"   "$HELD"        "$(held)"
+E=$(invoice approved); act "$OWNER_TOKEN" fulfill_sale "$E" > /dev/null
+expect "delete: works with no credit note"   200 'deleted_sale_id' "$(act "$REMOVER_TOKEN" delete_sale "$E")"
+same   "delete: the goods are back"          "$HELD"        "$(held)"
 
 [ ! -e "$tmp/failed" ]
