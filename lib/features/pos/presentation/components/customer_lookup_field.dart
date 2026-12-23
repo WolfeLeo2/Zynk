@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:zynk/core/models/customer_model.dart';
 import 'package:zynk/features/customers/providers/customer_providers.dart';
-import 'package:intl_phone_field/intl_phone_field.dart';
+import 'package:zynk/shared/widgets/phone_field.dart';
 
 class CustomerLookupField extends ConsumerStatefulWidget {
   final Customer? selectedCustomer;
@@ -269,18 +269,17 @@ class _AddCustomerDialogState extends State<_AddCustomerDialog> {
               onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 16),
-            IntlPhoneField(
+            PhoneField(
               controller: _phoneCtrl,
-              initialCountryCode: 'KE',
               decoration: const InputDecoration(
                 labelText: 'Phone *',
                 border: OutlineInputBorder(),
                 isDense: true,
               ),
-              onChanged: (phone) {
-                _completePhone = phone.completeNumber;
+              onChanged: (phone, isValid) {
+                _completePhone = phone;
                 setState(() {
-                  _isPhoneValid = phone.isValidNumber();
+                  _isPhoneValid = isValid;
                 });
               },
             ),
