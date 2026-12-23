@@ -46,6 +46,8 @@ void main() {
   late FakeSalesRepository repo;
   late FakeSalesService service;
   late ProviderContainer container;
+  var released = false;
+  setUp(() => released = false);
 
   /// Without a [screen], New invoice opens with what is in the cart.
   Future<void> open(WidgetTester tester, [Widget? screen]) async {
@@ -109,6 +111,9 @@ void main() {
                 branchId: 'b',
                 customerId: 'c',
                 salespersonId: 'p',
+                fulfillmentStatus: released
+                    ? FulfillmentStatus.released
+                    : FulfillmentStatus.unreleased,
               ),
             ),
           ),
@@ -171,6 +176,31 @@ void main() {
       await type(tester, 'Qty', '0.5');
       await send(tester, 'Save Changes');
       expect(service.updated.single.single.quantity, 0.5);
+    });
+  });
+
+  group('stock on Edit invoice', () {
+    testWidgets('counts goods this invoice already released', (tester) async {
+      released = true;
+      await open(tester, edit);
+      repo.stock['cable'] = 2; // The invoice took 10.
+      expect(find.textContaining('need releasing again'), findsOne);
+      await type(tester, 'Qty', '13');
+      await send(tester, 'Save Changes');
+      expect(find.textContaining('Available: 12'), findsOne);
+      expect(service.updated, isEmpty);
+      await type(tester, 'Qty', '12');
+      await send(tester, 'Save Changes');
+      expect(service.updated.single.single.quantity, 12);
+    });
+
+    testWidgets('counts only what is there when nothing was', (tester) async {
+      await open(tester, edit);
+      repo.stock['cable'] = 2;
+      expect(find.textContaining('need releasing again'), findsNothing);
+      await send(tester, 'Save Changes');
+      expect(find.textContaining('Available: 2'), findsOne);
+      expect(service.updated, isEmpty);
     });
   });
 

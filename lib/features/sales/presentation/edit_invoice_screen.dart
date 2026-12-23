@@ -80,7 +80,9 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
     _dueDate = sale.dueDate;
 
     _items = [];
+    _had = {};
     for (final item in items) {
+      _had[item.productId] = (_had[item.productId] ?? 0) + item.quantity;
       final product = products.where((p) => p.id == item.productId).firstOrNull;
       final itemGroup = (product != null && product.itemGroupId != null)
           ? itemGroups.where((g) => g.id == product.itemGroupId).firstOrNull
@@ -108,6 +110,15 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
       );
     }
   }
+
+  /// What the invoice had of each item when it was opened.
+  Map<String, num> _had = const {};
+
+  /// Goods already released come back in stock when the changes are saved.
+  num _returning(String productId, Sale? sale) =>
+      sale?.fulfillmentStatus == FulfillmentStatus.released
+      ? _had[productId] ?? 0
+      : 0;
 
   double _computeSubtotal() =>
       _items.fold(0, (sum, item) => sum + item.resolvedLine().total);
@@ -219,11 +230,14 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
             : item.nameCtr.text.trim();
 
         // Stock validation — skip when no stock row exists (e.g. services)
-        final available = await repo.getProductStockOrNull(
-          item.productId,
-          branchId,
-        );
-        if (available != null) {
+        final held = await repo.getProductStockOrNull(item.productId, branchId);
+        if (held != null) {
+          final available =
+              held +
+              _returning(
+                item.productId,
+                ref.read(saleDetailProvider(sale.id)).value,
+              );
           if (qty > available) {
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
@@ -403,7 +417,9 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
                       padding: const EdgeInsets.all(24),
                       children: [
                         // ── Previously Approved Banner ──
-                        if (widget.wasApproved)
+                        if (widget.wasApproved ||
+                            sale.fulfillmentStatus ==
+                                FulfillmentStatus.released)
                           Container(
                             margin: const EdgeInsets.only(bottom: 20),
                             padding: const EdgeInsets.symmetric(
@@ -424,7 +440,13 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: Text(
-                                    'This invoice was previously approved. Saving will resubmit it for re-approval.',
+                                    [
+                                      if (widget.wasApproved)
+                                        'This invoice was previously approved. Saving will resubmit it for re-approval.',
+                                      if (sale.fulfillmentStatus ==
+                                          FulfillmentStatus.released)
+                                        'These goods were released. Saving puts them back in stock, so they need releasing again.',
+                                    ].join(' '),
                                     style: theme.textTheme.bodySmall?.copyWith(
                                       color:
                                           theme.colorScheme.onTertiaryContainer,
@@ -602,6 +624,7 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
                             cs,
                             theme,
                             branchId: sale.branchId,
+                            returning: _returning(item.productId, sale),
                             onRemove: () {
                               setState(() {
                                 item.dispose();
@@ -720,6 +743,7 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
     ColorScheme cs,
     ThemeData theme, {
     required String branchId,
+    required num returning,
     required VoidCallback onRemove,
   }) {
     return Container(
@@ -732,7 +756,11 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          StockAvailabilityLabel(productId: item.productId, branchId: branchId),
+          StockAvailabilityLabel(
+            productId: item.productId,
+            branchId: branchId,
+            returning: returning,
+          ),
           Row(
             children: [
               Expanded(
