@@ -1,5 +1,5 @@
 {
-  "installCommand": "if cd flutter; then git checkout stable && git pull && cd ..; else git clone -b stable https://github.com/flutter/flutter.git; fi && flutter/bin/flutter doctor && flutter/bin/flutter clean && flutter/bin/flutter config --enable-web",
+  "installCommand": "if cd flutter; then git fetch --depth 1 origin tag 3.47.9 && git checkout 3.47.9 && cd ..; else git clone --depth 1 -b 3.47.9 https://github.com/flutter/flutter.git; fi && flutter/bin/flutter doctor && flutter/bin/flutter clean && flutter/bin/flutter config --enable-web",
   "buildCommand": "flutter/bin/flutter build web --release --dart-define=SUPABASE_URL=$SUPABASE_URL --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY --dart-define=POWERSYNC_URL=$POWERSYNC_URL",
   "outputDirectory": "build/web"
 }
