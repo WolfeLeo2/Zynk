@@ -167,6 +167,7 @@ final schema = Schema([
     Column.text('parent_id'),
     Column.text('created_at'),
     Column.text('updated_at'),
+    Column.text('deleted_at'), // Hidden, but still on past invoices.
   ]),
 
   // Product-Branch availability mapping (shared catalog visibility)

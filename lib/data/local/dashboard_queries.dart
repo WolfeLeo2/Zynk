@@ -101,7 +101,7 @@ LEFT JOIN categories c ON c.id = p.category_id
 LEFT JOIN branches b ON b.id = st.branch_id
 LEFT JOIN units_of_measurement u ON u.id = p.uom_id
 WHERE ${scope.sql} AND ${lowStockSql('st.')}
-  AND COALESCE(p.is_service, 0) = 0
+  AND COALESCE(p.is_service, 0) = 0 AND p.deleted_at IS NULL
 ORDER BY st.quantity, p.name
 LIMIT ?''',
     args: [...scope.args, limit],

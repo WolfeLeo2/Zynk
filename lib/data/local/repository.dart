@@ -284,7 +284,7 @@ class PowerSyncRepository {
   Stream<List<Product>> watchProductsByGroup(String groupId) {
     return _db
         .watch(
-          'SELECT * FROM products WHERE item_group_id = ? ORDER BY name ASC',
+          'SELECT * FROM products WHERE item_group_id = ? AND deleted_at IS NULL ORDER BY name ASC',
           parameters: [groupId],
         )
         .map((results) => results.map((m) => Product.fromMap(m)).toList());
@@ -292,7 +292,7 @@ class PowerSyncRepository {
 
   Future<List<Product>> getProductsByGroup(String groupId) async {
     final results = await _db.getAll(
-      'SELECT * FROM products WHERE item_group_id = ? ORDER BY name ASC',
+      'SELECT * FROM products WHERE item_group_id = ? AND deleted_at IS NULL ORDER BY name ASC',
       [groupId],
     );
     return results.map((m) => Product.fromMap(m)).toList();
@@ -310,7 +310,8 @@ class PowerSyncRepository {
         FROM products p
         LEFT JOIN product_branches pb
           ON pb.product_id = p.id
-        WHERE pb.branch_id = ?
+        WHERE p.deleted_at IS NULL AND (
+           pb.branch_id = ?
            OR p.branch_id = ?
            OR (
                 p.branch_id IS NULL
@@ -326,13 +327,14 @@ class PowerSyncRepository {
                 WHERE st.product_id = p.id
                   AND st.branch_id = ?
               )
+        )
         ORDER BY p.name ASC
       ''';
       params.add(branchId);
       params.add(branchId);
       params.add(branchId);
     } else {
-      sql = 'SELECT * FROM products ORDER BY name ASC';
+      sql = 'SELECT * FROM products WHERE deleted_at IS NULL ORDER BY name ASC';
     }
 
     return _db
@@ -1061,7 +1063,7 @@ class PowerSyncRepository {
       // adjusting stock on a pre-existing product here doesn't silently
       // no-op the same way an un-seeded new product would.
       final existingProducts = await tx.getAll(
-        'SELECT id FROM products WHERE tenant_id = ? AND branch_id IS NULL AND is_service = 0',
+        'SELECT id FROM products WHERE tenant_id = ? AND branch_id IS NULL AND is_service = 0 AND deleted_at IS NULL',
         [branch.tenantId],
       );
       for (final row in existingProducts) {
@@ -1224,9 +1226,19 @@ class PowerSyncRepository {
     );
   }
 
-  /// Deletes all products belonging to a group, then deletes the group
+  /// Deletes a group and its items. Items that were ever sold are hidden, as
+  /// past invoices still show them. The server does the same with a plain
+  /// delete, for sales this device has not seen.
   Future<void> deleteGroupAndAllItems(String groupId) async {
+    final now = DateTime.now().toUtc().toIso8601String();
     await _db.writeTransaction((tx) async {
+      await tx.execute(
+        '''UPDATE products SET deleted_at = ?, item_group_id = NULL, updated_at = ?
+           WHERE item_group_id = ? AND (
+             id IN (SELECT product_id FROM sale_items)
+             OR id IN (SELECT product_id FROM credit_note_items))''',
+        [now, now, groupId],
+      );
       await tx.execute('DELETE FROM products WHERE item_group_id = ?', [
         groupId,
       ]);
@@ -1766,7 +1778,7 @@ class PowerSyncRepository {
     var sql = '''SELECT COALESCE(SUM(s.quantity * p.cost_price), 0) as total
                  FROM stock s
                  JOIN products p ON s.product_id = p.id
-                 WHERE s.quantity > 0''';
+                 WHERE s.quantity > 0 AND p.deleted_at IS NULL''';
     final params = <dynamic>[];
 
     if (branchId != null && branchId != 'all') {
@@ -1937,9 +1949,10 @@ class PowerSyncRepository {
             stock_scope AS (
               SELECT st.quantity, st.reorder_level, p.cost_price, p.is_service
               FROM stock st
-              LEFT JOIN products p ON p.id = st.product_id
+              JOIN products p ON p.id = st.product_id
               WHERE st.tenant_id = ?
                 AND st.branch_id = ?
+                AND p.deleted_at IS NULL
             )
             SELECT
               COUNT(*) FILTER (WHERE status = 'approved') AS approved_count,
@@ -2008,8 +2021,9 @@ class PowerSyncRepository {
           stock_scope AS (
             SELECT st.quantity, st.reorder_level, p.cost_price, p.is_service
             FROM stock st
-            LEFT JOIN products p ON p.id = st.product_id
+            JOIN products p ON p.id = st.product_id
             WHERE st.tenant_id = ?
+              AND p.deleted_at IS NULL
           )
           SELECT
             COUNT(*) FILTER (WHERE status = 'approved') AS approved_count,
@@ -2525,6 +2539,7 @@ class PowerSyncRepository {
       LEFT JOIN available   av ON av.product_id = p.id
       LEFT JOIN item_groups ig ON ig.id = p.item_group_id
       WHERE p.tenant_id = ?
+        AND p.deleted_at IS NULL
         AND (p.is_service IS NULL OR p.is_service = 0)
       ORDER BY p.name ASC
     ''';
