@@ -19,12 +19,29 @@ class _Repo extends Fake implements PowerSyncRepository {
     Product product, {
     List<String>? targetBranchIds,
   }) async => saved = product;
+
+  @override
+  Future<void> createProduct(
+    Product product, {
+    List<String>? targetBranchIds,
+  }) async => saved = product;
+
+  @override
+  Stream<List<Product>> watchProducts({String? branchId}) =>
+      Stream.value(const []);
+
+  @override
+  Future<List<Branch>> getBranches(String tenantId) async => const [];
 }
 
 void main() {
   late _Repo repo;
 
-  Future<void> open(WidgetTester tester, Product item) async {
+  Future<void> open(
+    WidgetTester tester,
+    Product? item, {
+    bool clone = false,
+  }) async {
     repo = _Repo();
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -36,7 +53,8 @@ void main() {
         GoRoute(path: '/', builder: (_, _) => const Text('before')),
         GoRoute(
           path: '/form',
-          builder: (_, _) => AddProductScreen(existingProduct: item),
+          builder: (_, _) =>
+              AddProductScreen(existingProduct: item, isCloneMode: clone),
         ),
       ],
     );
@@ -110,5 +128,25 @@ void main() {
     await tester.tap(find.text('Save').last);
     await tester.pumpAndSettle();
     expect(repo.saved!.pricingUnit, 'piece');
+  });
+
+  testWidgets('a copied tile follows the group too', (tester) async {
+    await open(tester, tile(), clone: true);
+    await tester.tap(find.text('Save').last);
+    await tester.pumpAndSettle();
+    expect((repo.saved!.id == 'tile', repo.saved!.pricingUnit), (false, null));
+  });
+
+  testWidgets('a new tile follows the group it is put in', (tester) async {
+    await open(tester, null);
+    await tester.enterText(find.byType(TextFormField).first, 'White tile');
+    await tester.tap(find.text('Item Group *'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tiles').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Per Sqm (Coverage)'), findsOne);
+    await tester.tap(find.text('Save').last);
+    await tester.pumpAndSettle();
+    expect((repo.saved!.itemGroupId, repo.saved!.pricingUnit), ('tiles', null));
   });
 }
