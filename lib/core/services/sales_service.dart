@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 import 'package:zynk/core/utils/error_messages.dart';
@@ -21,6 +23,10 @@ class SalesService {
   final SupabaseClient _supabase;
 
   SalesService(this._supabase);
+
+  /// The last invoice sent without an answer. Sending the same one again uses
+  /// the same id, so the server can tell it already has it.
+  ({String body, String saleId})? _unanswered;
 
   /// Single source of truth for invoice line-item pricing — used by the create,
   /// edit and clone screens so totals never drift between them.
@@ -194,21 +200,27 @@ class SalesService {
     final double grandTotal = subtotal + taxAmount - discountAmount;
 
     // 2. Create pending-approval invoice server-side (authoritative write path)
+    final body = {
+      'tenant_id': tenantId,
+      'branch_id': branchId,
+      'customer_id': customerId,
+      'salesperson_id': salespersonId,
+      'items': payloadItems,
+      'notes': notes,
+      'due_date': dueDate,
+      'subtotal': subtotal,
+      'tax_amount': taxAmount,
+      'discount_amount': discountAmount,
+      'grand_total': grandTotal,
+    };
+    final key = jsonEncode(body);
+    final attempt = _unanswered?.body == key
+        ? _unanswered!
+        : (body: key, saleId: const Uuid().v4());
+    _unanswered = attempt;
     final response = await _invokeEdgeFunction(
       'create-invoice',
-      body: {
-        'tenant_id': tenantId,
-        'branch_id': branchId,
-        'customer_id': customerId,
-        'salesperson_id': salespersonId,
-        'items': payloadItems,
-        'notes': notes,
-        'due_date': dueDate,
-        'subtotal': subtotal,
-        'tax_amount': taxAmount,
-        'discount_amount': discountAmount,
-        'grand_total': grandTotal,
-      },
+      body: {...body, 'sale_id': attempt.saleId},
     );
 
     if (response.status != 200) {
@@ -225,6 +237,7 @@ class SalesService {
       throw Exception('create-invoice did not return sale_id');
     }
 
+    _unanswered = null;
     _log.i('Pending-approval invoice created server-side: $saleId');
   }
 

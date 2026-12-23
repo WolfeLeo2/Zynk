@@ -1,12 +1,17 @@
+import 'dart:typed_data';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:zynk/data/local/repository.dart';
 import 'package:zynk/core/config/powersync.dart';
+import 'package:zynk/core/services/app_logger.dart';
 import 'package:zynk/core/utils/error_messages.dart';
 
 import '../../core/providers/app_providers.dart';
 
 part 'auth_service.g.dart';
+
+final _log = AppLogger('Auth');
 
 @Riverpod(keepAlive: true)
 AuthService authService(Ref ref) {
@@ -38,7 +43,6 @@ class AuthService {
     required String ownerName,
     String? businessAddress,
     String? businessPhone,
-    String? logoUrl,
   }) async {
     final response = await _supabase.auth.signUp(
       email: email,
@@ -49,12 +53,39 @@ class AuthService {
         'display_name': ownerName,
         'business_address': businessAddress,
         'business_phone': businessPhone,
-        'logo_url': logoUrl,
       },
     );
     // Reconnect PowerSync after successful auth since sign out disconnects it
     db.connect(connector: SupabaseConnector(_supabase));
     return response;
+  }
+
+  /// Adds the logo picked while signing up. Only a shop's own people may upload
+  /// one, so the account must exist and be signed in. Returns false when it
+  /// can't be added yet, because the new account matters more than its logo.
+  Future<bool> addSignUpLogo(Uint8List bytes, String extension) async {
+    final user = currentUser;
+    if (user == null) return false;
+    try {
+      final profile = await _supabase
+          .from('profiles')
+          .select('tenant_id')
+          .eq('user_id', user.id)
+          .single();
+      final tenantId = profile['tenant_id'] as String;
+      final path =
+          'tenant_logos/${tenantId}_${DateTime.now().millisecondsSinceEpoch}$extension';
+      final logos = _supabase.storage.from('logos');
+      await logos.uploadBinary(path, bytes);
+      await _supabase
+          .from('tenants')
+          .update({'logo_url': logos.getPublicUrl(path)})
+          .eq('id', tenantId);
+      return true;
+    } catch (e) {
+      _log.e('Sign-up logo: $e');
+      return false;
+    }
   }
 
   // 2. Sign In (Staff or Owner)

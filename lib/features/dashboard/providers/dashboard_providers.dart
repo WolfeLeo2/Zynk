@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:zynk/core/models/sales_models.dart';
 import 'package:zynk/core/providers/app_providers.dart';
+import 'package:zynk/core/providers/today_provider.dart';
+import 'package:zynk/data/local/dashboard_queries.dart';
+import 'package:zynk/features/dashboard/domain/day_money.dart';
 import 'package:zynk/features/dashboard/models/dashboard_models.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -23,27 +28,66 @@ final chartTypeProvider = NotifierProvider<ChartTypeNotifier, ChartType>(
 // REAL DATA PROVIDERS — streams from PowerSync
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Today's revenue (sum of completed sales grand_total for today)
-final todaysRevenueProvider = StreamProvider<double>((ref) {
-  final repo = ref.watch(repositoryProvider);
+/// The last seven days of money, from the payments and expenses themselves.
+Stream<List<DayMoney>> _watchDays(Ref ref) {
   final tenantId = ref.watch(tenantIdProvider);
-  final branchId = ref.watch(currentBranchIdProvider);
-  if (tenantId == null) return Stream.value(0.0);
-  return repo
-      .watchTodayKpiSnapshotSmart(tenantId: tenantId, branchId: branchId)
-      .map((row) => ((row['payments_collected'] as num?) ?? 0).toDouble());
+  if (tenantId == null) return const Stream.empty();
+  final now = ref.watch(nowProvider);
+  // Today is compared with last week "by this time", which moves on even when
+  // nothing is recorded.
+  final timer = Timer(const Duration(minutes: 5), ref.invalidateSelf);
+  ref.onDispose(timer.cancel);
+  return ref
+      .watch(repositoryProvider)
+      .watchDashboardMoney(
+        tenantId: tenantId,
+        branchId: ref.watch(currentBranchIdProvider),
+        today: ref.watch(todayProvider),
+      )
+      .map(
+        (rows) => summariseDays(
+          payments: rows.payments,
+          expenses: rows.expenses,
+          now: now(),
+        ),
+      );
+}
+
+final dashboardMoneyProvider = StreamProvider.autoDispose<List<DayMoney>>(
+  _watchDays,
+);
+
+final salesTodayCountProvider = StreamProvider.autoDispose<int>((ref) {
+  final tenantId = ref.watch(tenantIdProvider);
+  if (tenantId == null) return const Stream.empty();
+  return ref
+      .watch(repositoryProvider)
+      .watchSalesSince(
+        tenantId: tenantId,
+        branchId: ref.watch(currentBranchIdProvider),
+        since: ref.watch(todayProvider),
+      );
 });
 
-/// Today's expenses
-final todaysExpensesProvider = StreamProvider<double>((ref) {
-  final repo = ref.watch(repositoryProvider);
+final lowStockProvider = StreamProvider.autoDispose<List<LowStockItem>>((ref) {
   final tenantId = ref.watch(tenantIdProvider);
-  final branchId = ref.watch(currentBranchIdProvider);
-  if (tenantId == null) return Stream.value(0.0);
-  return repo
-      .watchTodayKpiSnapshotSmart(tenantId: tenantId, branchId: branchId)
-      .map((row) => ((row['expenses_total'] as num?) ?? 0).toDouble());
+  if (tenantId == null) return const Stream.empty();
+  return ref
+      .watch(repositoryProvider)
+      .watchLowStockProducts(
+        tenantId: tenantId,
+        branchId: ref.watch(currentBranchIdProvider),
+      );
 });
+
+// The old dashboard cards, until the new screen replaces them (Task 7).
+final todaysRevenueProvider = StreamProvider.autoDispose<double>(
+  (ref) => _watchDays(ref).map((days) => days.last.collected),
+);
+
+final todaysExpensesProvider = StreamProvider.autoDispose<double>(
+  (ref) => _watchDays(ref).map((days) => days.last.expenses),
+);
 
 // Net profit (revenue − expenses) is derived inline in metric_cards.dart from
 // the revenue/expenses providers — not a derived Provider over StreamProviders
@@ -56,48 +100,25 @@ final salesDataProvider = StreamProvider<double>((ref) {
   return repository.watchTotalSales(branchId: branchId);
 });
 
-/// Today's order count
-final todaysOrderCountProvider = StreamProvider<int>((ref) {
-  final repo = ref.watch(repositoryProvider);
-  final tenantId = ref.watch(tenantIdProvider);
-  final branchId = ref.watch(currentBranchIdProvider);
-  if (tenantId == null) return Stream.value(0);
-  return repo
-      .watchTodayKpiSnapshotSmart(tenantId: tenantId, branchId: branchId)
-      .map((row) => ((row['orders_count'] as num?) ?? 0).toInt());
-});
-
 /// Pending Approvals Count
 final pendingApprovalsCountProvider = StreamProvider<int>((ref) {
   final repo = ref.watch(repositoryProvider);
-  final tenantId = ref.watch(tenantIdProvider);
   final branchId = ref.watch(currentBranchIdProvider);
-  if (tenantId == null) return Stream.value(0);
-  return repo
-      .watchTodayKpiSnapshotSmart(tenantId: tenantId, branchId: branchId)
-      .map((row) => ((row['pending_approval_count'] as num?) ?? 0).toInt());
+  return repo.watchPendingApprovalsCount(branchId: branchId);
 });
 
 /// Low stock item count
 final lowStockCountProvider = StreamProvider<int>((ref) {
   final repo = ref.watch(repositoryProvider);
-  final tenantId = ref.watch(tenantIdProvider);
   final branchId = ref.watch(currentBranchIdProvider);
-  if (tenantId == null) return Stream.value(0);
-  return repo
-      .watchTodayKpiSnapshotSmart(tenantId: tenantId, branchId: branchId)
-      .map((row) => ((row['low_stock_count'] as num?) ?? 0).toInt());
+  return repo.watchLowStockCount(branchId: branchId);
 });
 
 /// Total Inventory Value
 final totalInventoryValueProvider = StreamProvider<double>((ref) {
   final repo = ref.watch(repositoryProvider);
-  final tenantId = ref.watch(tenantIdProvider);
   final branchId = ref.watch(currentBranchIdProvider);
-  if (tenantId == null) return Stream.value(0.0);
-  return repo
-      .watchTodayKpiSnapshotSmart(tenantId: tenantId, branchId: branchId)
-      .map((row) => ((row['inventory_value'] as num?) ?? 0).toDouble());
+  return repo.watchTotalInventoryValue(branchId: branchId);
 });
 
 /// Recent Adjustments Count
@@ -138,19 +159,6 @@ final topProductsProvider = StreamProvider<List<Map<String, dynamic>>>((ref) {
   final branchId = ref.watch(currentBranchIdProvider);
   return repo.watchTopProducts(branchId: branchId, limit: 6);
 });
-
-// ─────────────────────────────────────────────────────────────────────────────
-// LOW STOCK PRODUCTS
-// ─────────────────────────────────────────────────────────────────────────────
-
-final lowStockProductsProvider =
-    StreamProvider.autoDispose<List<Map<String, dynamic>>>((ref) {
-      final repo = ref.watch(repositoryProvider);
-      final tenantId = ref.watch(tenantIdProvider);
-      final branchId = ref.watch(currentBranchIdProvider);
-      if (tenantId == null) return Stream.value([]);
-      return repo.watchLowStockProducts(tenantId: tenantId, branchId: branchId);
-    });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PAYMENT METHOD BREAKDOWN (replaces mock paymentMethodsProvider)
@@ -328,10 +336,8 @@ final dailySalesChartProvider = StreamProvider<List<Map<String, dynamic>>>((
   final startDate = now.subtract(Duration(days: days - 1));
   final endDate = now;
 
-  if (tenantId == null) {
-    return repo.watchDailySalesData(branchId: branchId, days: days);
-  }
-  return repo.watchDailySalesDataSmart(
+  if (tenantId == null) return const Stream.empty();
+  return repo.watchDailySales(
     tenantId: tenantId,
     branchId: branchId,
     startDate: startDate,

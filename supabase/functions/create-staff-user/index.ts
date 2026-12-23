@@ -29,7 +29,7 @@ serve(async (req) => {
     // 3. Verify they are an Owner
     const { data: callerProfile, error: profileError } = await supabaseClient
       .from('profiles')
-      .select('*')
+      .select('role, tenant_id, branch_id')
       .eq('user_id', user.id)
       .single()
 

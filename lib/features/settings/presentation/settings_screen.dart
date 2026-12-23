@@ -7,6 +7,7 @@ import 'package:settings_ui/settings_ui.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:zynk/core/services/auth_service.dart';
+import 'package:zynk/features/auth/presentation/sign_out.dart';
 import 'package:zynk/core/providers/profile_provider.dart';
 import 'package:zynk/shared/widgets/branch_dropdown.dart';
 import 'package:zynk/core/providers/app_providers.dart';
@@ -206,10 +207,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
-  }
-
-  Future<void> _signOut() async {
-    await ref.read(authServiceProvider).signOut();
   }
 
   @override
@@ -690,32 +687,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 color: Theme.of(context).colorScheme.error,
                               ),
                         ),
-                        onPressed: (_) async {
-                          final confirm = await showDialog<bool>(
-                            context: context,
-                            builder: (context) => AlertDialog(
-                              title: const Text('Sign Out'),
-                              content: const Text(
-                                'Are you sure you want to sign out?',
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () =>
-                                      Navigator.pop(context, false),
-                                  child: const Text('Cancel'),
-                                ),
-                                TextButton(
-                                  onPressed: () => Navigator.pop(context, true),
-                                  child: const Text('Sign Out'),
-                                ),
-                              ],
-                            ),
-                          );
-
-                          if (confirm == true) {
-                            await _signOut();
-                          }
-                        },
+                        onPressed: (_) => signOutSafely(context, ref),
                       ),
                     ],
                   ),

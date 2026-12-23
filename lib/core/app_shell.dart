@@ -41,6 +41,16 @@ class AppShell extends ConsumerWidget {
       });
     });
 
+    // Dialogs live above the shell, so close them or they would show over the
+    // lock screen.
+    ref.listen(lockProvider, (_, locked) {
+      if (!locked) return;
+      Navigator.of(
+        context,
+        rootNavigator: true,
+      ).popUntil((route) => route.settings is Page);
+    });
+
     // PIN lock gate — covers the whole app (incl. drawer). The device session
     // stays active underneath, so sync keeps running while locked.
     if (ref.watch(lockProvider)) {

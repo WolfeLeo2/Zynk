@@ -119,6 +119,14 @@ file_size_limit = "50MiB"
 # objects_path = "./images"
 
 # Allow connections via S3 compatible clients
+
+# The same buckets as live, so uploads can be tried locally.
+[storage.buckets.logos]
+public = true
+
+[storage.buckets.product-images]
+public = true
+
 [storage.s3_protocol]
 enabled = true
 

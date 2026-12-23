@@ -226,6 +226,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
           .read(addProductControllerProvider.notifier)
           .saveProduct(
             id: widget.isCloneMode ? null : widget.existingProduct?.id,
+            existing: widget.existingProduct,
             targetBranchIds: const [], // Products are global; branchId = null
             existingImageUrl: _existingImageUrl,
             name: _nameController.text,

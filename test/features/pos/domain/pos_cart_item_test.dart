@@ -66,6 +66,16 @@ void main() {
     });
   });
 
+  test('a box is charged at the next whole shilling', () {
+    final item = PosCartItem(
+      product: _sqmProduct(),
+      itemGroup: _newTilesGroup(),
+      quantity: 2,
+    );
+    expect(item.effectivePrice, 1253); // 750 x 1.67 = 1252.5
+    expect(item.total, 2506);
+  });
+
   group('PosCartItem.pricePerSqm', () {
     test('uses the item group default selling price when the product has none', () {
       final item = PosCartItem(
@@ -75,13 +85,14 @@ void main() {
       expect(item.pricePerSqm, 750);
     });
 
-    test('overridePrice wins over both product and group price', () {
+    test('overridePrice is the per-box price; pricePerSqm derives from it', () {
       final item = PosCartItem(
         product: _sqmProduct(),
         itemGroup: _newTilesGroup(),
         overridePrice: 900,
       );
-      expect(item.pricePerSqm, 900);
+      expect(item.effectivePrice, 900);
+      expect(item.pricePerSqm, closeTo(900 / item.coveragePerBox, 0.001));
     });
   });
 
@@ -92,8 +103,8 @@ void main() {
         itemGroup: _newTilesGroup(),
         quantity: 1,
       );
-      expect(item.effectivePrice, closeTo(1252.5, 0.001));
-      expect(item.total, closeTo(1252.5, 0.001));
+      expect(item.effectivePrice, 1253);
+      expect(item.total, 1253);
     });
 
     test(

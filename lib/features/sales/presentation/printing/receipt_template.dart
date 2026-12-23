@@ -241,7 +241,9 @@ class ReceiptTemplate {
               ),
               pw.SizedBox(height: 4),
               _totalRow(
-                'Paid (${sale.paymentMethod?.toUpperCase() ?? "CASH"})',
+                sale.paymentMethod == null
+                    ? 'Paid'
+                    : 'Paid (${PaymentMethod.fromString(sale.paymentMethod).displayName})',
                 'Ksh ${currencyFormat.format(sale.amountPaid)}',
               ),
               if (sale.amountPaid > sale.grandTotal)

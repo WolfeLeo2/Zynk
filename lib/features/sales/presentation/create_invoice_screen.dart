@@ -214,13 +214,9 @@ class _CreateInvoiceScreenState extends ConsumerState<CreateInvoiceScreen> {
       final newPhone = _customerPhoneCtrl.text.trim();
       if (newName != widget.customer.name ||
           newPhone != (widget.customer.phone ?? '')) {
-        final updatedCustomer = Customer(
-          id: widget.customer.id,
-          tenantId: widget.customer.tenantId,
-          branchId: widget.customer.branchId,
+        final updatedCustomer = widget.customer.withContact(
           name: newName.isEmpty ? widget.customer.name : newName,
           phone: newPhone.isEmpty ? null : newPhone,
-          email: widget.customer.email,
         );
         await repo.updateCustomer(updatedCustomer);
       }
@@ -238,7 +234,11 @@ class _CreateInvoiceScreenState extends ConsumerState<CreateInvoiceScreen> {
           );
 
       if (mounted) {
-        ref.read(cartProvider.notifier).clear();
+        // A cloned invoice has its own lines and leaves the cart alone.
+        final cart = ref.read(cartProvider.notifier);
+        if (identical(widget.cartItems, ref.read(cartProvider).items)) {
+          cart.clear();
+        }
         context.pop();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Invoice submitted for approval!')),
@@ -591,7 +591,7 @@ class _EditableInvoiceItem {
     // Price is per box (sqm items) or per piece; quantity is boxes/pieces and
     // may be fractional (0.5 = a half unit).
     priceCtr = TextEditingController(
-      text: originalItem.effectivePrice.toStringAsFixed(0),
+      text: formatQtyInput(originalItem.effectivePrice),
     );
     qtyCtr = TextEditingController(text: formatQtyInput(originalItem.quantity));
   }
@@ -714,8 +714,14 @@ class _EditableItemRow extends StatelessWidget {
                       borderRadius: BorderRadius.circular(8),
                     ),
                   ),
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(
+                      RegExp(r'^\d*\.?\d{0,2}'),
+                    ),
+                  ],
                   validator: (v) {
                     final qty = double.tryParse(v ?? '');
                     if (qty == null || qty <= 0) return 'Invalid';

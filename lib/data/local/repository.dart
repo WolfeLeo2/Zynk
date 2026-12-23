@@ -9,6 +9,9 @@ import 'package:zynk/core/models/schema_models.dart';
 import 'package:zynk/core/models/sales_models.dart';
 import 'package:zynk/core/models/customer_model.dart';
 import 'package:zynk/core/models/staff_model.dart';
+import 'package:zynk/data/local/dashboard_queries.dart';
+import 'package:zynk/data/local/report_queries.dart';
+import 'package:zynk/features/dashboard/domain/day_money.dart';
 
 class PowerSyncRepository {
   final PowerSyncDatabase _db;
@@ -43,6 +46,22 @@ class PowerSyncRepository {
     await _db.disconnectAndClear();
   }
 
+  /// Changes made on this device that the server does not have yet.
+  Future<int> unsentChanges() async => (await _db.getUploadQueueStats()).count;
+
+  /// Sync sends them by itself, so this only waits. Returns how many are left.
+  Future<int> waitUntilSent({
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final clock = Stopwatch()..start();
+    var left = await unsentChanges();
+    while (left > 0 && clock.elapsed < timeout) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      left = await unsentChanges();
+    }
+    return left;
+  }
+
   // --- Profiles ---
   Stream<Profile?> watchProfile(String userId) {
     return _db
@@ -73,22 +92,6 @@ class PowerSyncRepository {
         });
   }
 
-  Future<void> createProfile(Profile profile) async {
-    await _db.execute(
-      'INSERT INTO profiles (id, user_id, tenant_id, role, display_name, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [
-        profile.id,
-        profile.userId,
-        profile.tenantId,
-        profile.role.toShortString(),
-        profile.displayName,
-        profile.status.name,
-        DateTime.now().toIso8601String(),
-        DateTime.now().toIso8601String(),
-      ],
-    );
-  }
-
   Future<void> updateProfile(
     String userId,
     Map<String, dynamic> updates,
@@ -104,28 +107,20 @@ class PowerSyncRepository {
     ]);
   }
 
-  /// Updates a user profile's status (active, inactive, deleted).
-  /// This also invokes the 'manage-user-status' Edge Function to ban/unban the user in Supabase Auth.
+  /// Blocks, unblocks or removes someone. The server saves it and stops or
+  /// allows their sign-in, then it syncs back here.
   Future<void> updateProfileStatus({
     required String userId,
     required ProfileStatus status,
-  }) async {
-    final statusStr = status.name;
-    // 1. Invoke Edge Function for Auth-level ban/unban
+  }) =>
+      _invoke('manage-user-status', {'userId': userId, 'status': status.name});
+
+  Future<void> _invoke(String name, Map<String, dynamic> body) async {
     try {
-      await Supabase.instance.client.functions.invoke(
-        'manage-user-status',
-        body: {'userId': userId, 'status': statusStr},
-      );
+      await Supabase.instance.client.functions.invoke(name, body: body);
     } on FunctionException catch (e) {
       throw Exception(friendlyError(e));
     }
-
-    // 2. Update local DB status (PowerSync will sync this)
-    await _db.execute(
-      'UPDATE profiles SET status = ?, updated_at = ? WHERE user_id = ?',
-      [statusStr, DateTime.now().toIso8601String(), userId],
-    );
   }
 
   Stream<List<String>> watchProfileBranchIds(String profileId) {
@@ -155,58 +150,40 @@ class PowerSyncRepository {
     );
   }
 
-  /// Updates a staff member's profile fields and replaces their branch assignments.
-  Future<void> updateStaffProfile({
+  /// The server saves the person and their rights. Once it has, their branches
+  /// are replaced here and sent like any other change.
+  Future<void> updateStaff({
     required String profileId,
     required String userId,
     required String tenantId,
-    required String displayName,
+    required String name,
     required String role,
-    required String permissions,
-    required String primaryBranchId,
+    required List<String> permissions,
     required List<String> branchIds,
     String? phone,
     String? address,
   }) async {
-    await _db.writeTransaction((tx) async {
-      // 1. Update the profiles row
-      await tx.execute(
-        '''UPDATE profiles SET
-            display_name = ?,
-            role = ?,
-            permissions = ?,
-            branch_id = ?,
-            phone = ?,
-            address = ?,
-            updated_at = ?
-           WHERE user_id = ?''',
-        [
-          displayName,
-          role,
-          permissions,
-          primaryBranchId,
-          phone,
-          address,
-          DateTime.now().toIso8601String(),
-          userId,
-        ],
-      );
+    await _invoke('update-staff-user', {
+      'user_id': userId,
+      'name': name,
+      'role': role,
+      'branch_id': branchIds.first,
+      'branch_ids': branchIds,
+      'permissions': permissions,
+      'phone': phone,
+      'address': address,
+    });
 
-      // 2. Clear old branch assignments then re-insert
+    await _db.writeTransaction((tx) async {
       await tx.execute('DELETE FROM profile_branches WHERE profile_id = ?', [
         profileId,
       ]);
-
       for (final branchId in branchIds) {
-        final deterministicId = const Uuid().v5(
-          _profileBranchNamespace,
-          '$profileId:$branchId',
-        );
         await tx.execute(
           '''INSERT INTO profile_branches (id, tenant_id, profile_id, branch_id, created_at)
              VALUES (?, ?, ?, ?, ?)''',
           [
-            deterministicId,
+            const Uuid().v5(_profileBranchNamespace, '$profileId:$branchId'),
             tenantId,
             profileId,
             branchId,
@@ -215,36 +192,6 @@ class PowerSyncRepository {
         );
       }
     });
-  }
-
-  /// Invokes the 'update-staff-user' Edge Function to sync Auth metadata and permissions.
-  Future<void> updateStaffRemote({
-    required String userId,
-    required String name,
-    required String role,
-    required String primaryBranchId,
-    required List<String> branchIds,
-    required List<String> permissions,
-    String? phone,
-    String? address,
-  }) async {
-    try {
-      await Supabase.instance.client.functions.invoke(
-        'update-staff-user',
-        body: {
-          'user_id': userId,
-          'name': name,
-          'role': role,
-          'branch_id': primaryBranchId,
-          'branch_ids': branchIds,
-          'permissions': permissions,
-          'phone': phone,
-          'address': address,
-        },
-      );
-    } on FunctionException catch (e) {
-      throw Exception(friendlyError(e));
-    }
   }
 
   Future<void> updateTenant(
@@ -338,7 +285,7 @@ class PowerSyncRepository {
   Stream<List<Product>> watchProductsByGroup(String groupId) {
     return _db
         .watch(
-          'SELECT * FROM products WHERE item_group_id = ? ORDER BY name ASC',
+          'SELECT * FROM products WHERE item_group_id = ? AND deleted_at IS NULL ORDER BY name ASC',
           parameters: [groupId],
         )
         .map((results) => results.map((m) => Product.fromMap(m)).toList());
@@ -346,7 +293,7 @@ class PowerSyncRepository {
 
   Future<List<Product>> getProductsByGroup(String groupId) async {
     final results = await _db.getAll(
-      'SELECT * FROM products WHERE item_group_id = ? ORDER BY name ASC',
+      'SELECT * FROM products WHERE item_group_id = ? AND deleted_at IS NULL ORDER BY name ASC',
       [groupId],
     );
     return results.map((m) => Product.fromMap(m)).toList();
@@ -364,7 +311,8 @@ class PowerSyncRepository {
         FROM products p
         LEFT JOIN product_branches pb
           ON pb.product_id = p.id
-        WHERE pb.branch_id = ?
+        WHERE p.deleted_at IS NULL AND (
+           pb.branch_id = ?
            OR p.branch_id = ?
            OR (
                 p.branch_id IS NULL
@@ -380,13 +328,14 @@ class PowerSyncRepository {
                 WHERE st.product_id = p.id
                   AND st.branch_id = ?
               )
+        )
         ORDER BY p.name ASC
       ''';
       params.add(branchId);
       params.add(branchId);
       params.add(branchId);
     } else {
-      sql = 'SELECT * FROM products ORDER BY name ASC';
+      sql = 'SELECT * FROM products WHERE deleted_at IS NULL ORDER BY name ASC';
     }
 
     return _db
@@ -718,29 +667,49 @@ class PowerSyncRepository {
     };
   }
 
-  Stream<List<Map<String, dynamic>>> watchLowStockProducts({
+  Stream<List<LowStockItem>> watchLowStockProducts({
     required String tenantId,
     String? branchId,
+    int limit = 5,
   }) {
-    String branchFilter = '';
-    final params = <dynamic>[tenantId];
-    if (branchId != null && branchId != 'all') {
-      branchFilter = ' AND st.branch_id = ?';
-      params.add(branchId);
-    }
-
+    final q = lowStockQuery(
+      tenantId: tenantId,
+      branchId: branchId,
+      limit: limit,
+    );
     return _db
-        .watch('''
-      SELECT p.id, p.name, p.image_url, st.quantity, st.reorder_level 
-      FROM products p
-      JOIN stock st ON p.id = st.product_id
-      WHERE st.tenant_id = ? $branchFilter
-        AND st.quantity <= st.reorder_level
-        AND st.quantity >= 0
-      ORDER BY st.quantity ASC
-      LIMIT 20
-    ''', parameters: params)
-        .map((results) => results.toList());
+        .watch(q.sql, parameters: q.args)
+        .map((rows) => rows.map(lowStockItem).toList());
+  }
+
+  /// Payments and expenses for the fourteen local days ending [today].
+  Stream<({List<MoneyEntry> payments, List<MoneyEntry> expenses})>
+  watchDashboardMoney({
+    required String tenantId,
+    String? branchId,
+    required DateTime today,
+  }) {
+    final q = dashboardMoneyQuery(
+      tenantId: tenantId,
+      branchId: branchId,
+      today: today,
+    );
+    return _db.watch(q.sql, parameters: q.args).map(dashboardMoney);
+  }
+
+  Stream<int> watchSalesSince({
+    required String tenantId,
+    String? branchId,
+    required DateTime since,
+  }) {
+    final q = salesSinceQuery(
+      tenantId: tenantId,
+      branchId: branchId,
+      since: since,
+    );
+    return _db
+        .watch(q.sql, parameters: q.args)
+        .map((rows) => rows.first['count'] as int);
   }
 
   Stream<List<StockAdjustment>> watchProductStockHistory(
@@ -1095,7 +1064,7 @@ class PowerSyncRepository {
       // adjusting stock on a pre-existing product here doesn't silently
       // no-op the same way an un-seeded new product would.
       final existingProducts = await tx.getAll(
-        'SELECT id FROM products WHERE tenant_id = ? AND branch_id IS NULL AND is_service = 0',
+        'SELECT id FROM products WHERE tenant_id = ? AND branch_id IS NULL AND is_service = 0 AND deleted_at IS NULL',
         [branch.tenantId],
       );
       for (final row in existingProducts) {
@@ -1258,9 +1227,19 @@ class PowerSyncRepository {
     );
   }
 
-  /// Deletes all products belonging to a group, then deletes the group
+  /// Deletes a group and its items. Items that were ever sold are hidden, as
+  /// past invoices still show them. The server does the same with a plain
+  /// delete, for sales this device has not seen.
   Future<void> deleteGroupAndAllItems(String groupId) async {
+    final now = DateTime.now().toUtc().toIso8601String();
     await _db.writeTransaction((tx) async {
+      await tx.execute(
+        '''UPDATE products SET deleted_at = ?, item_group_id = NULL, updated_at = ?
+           WHERE item_group_id = ? AND (
+             id IN (SELECT product_id FROM sale_items)
+             OR id IN (SELECT product_id FROM credit_note_items))''',
+        [now, now, groupId],
+      );
       await tx.execute('DELETE FROM products WHERE item_group_id = ?', [
         groupId,
       ]);
@@ -1695,7 +1674,9 @@ class PowerSyncRepository {
       params.add(tenantId);
     }
     sql += ' ORDER BY created_at DESC';
-    return _db.watch(sql, parameters: params).map(
+    return _db
+        .watch(sql, parameters: params)
+        .map(
           (rows) => rows.map((row) {
             // `items` is a jsonb column PowerSync surfaces as a TEXT string;
             // decode it so CreditNote.fromMap's List parse doesn't throw.
@@ -1798,7 +1779,7 @@ class PowerSyncRepository {
     var sql = '''SELECT COALESCE(SUM(s.quantity * p.cost_price), 0) as total
                  FROM stock s
                  JOIN products p ON s.product_id = p.id
-                 WHERE s.quantity > 0''';
+                 WHERE s.quantity > 0 AND p.deleted_at IS NULL''';
     final params = <dynamic>[];
 
     if (branchId != null && branchId != 'all') {
@@ -1870,21 +1851,18 @@ class PowerSyncRepository {
     });
   }
 
-  /// Watch low stock item count
+  /// How many stock rows are low, as in the stock report.
   Stream<int> watchLowStockCount({String? branchId}) {
-    var sql =
-        'SELECT COUNT(*) as count FROM stock WHERE quantity <= reorder_level AND quantity >= 0';
-    final params = <dynamic>[];
-
-    if (branchId != null && branchId != 'all') {
-      sql += ' AND branch_id = ?';
-      params.add(branchId);
-    }
-
-    return _db.watch(sql, parameters: params).map((results) {
-      if (results.isEmpty) return 0;
-      return (results.first['count'] as num).toInt();
-    });
+    final all = branchId == null || branchId == 'all';
+    return _db
+        .watch(
+          'SELECT COUNT(*) AS count FROM stock st '
+          'JOIN products p ON p.id = st.product_id '
+          'WHERE COALESCE(p.is_service, 0) = 0 AND ${lowStockSql('st.')}'
+          '${all ? '' : ' AND st.branch_id = ?'}',
+          parameters: [if (!all) branchId],
+        )
+        .map((rows) => (rows.first['count'] as num).toInt());
   }
 
   /// Watch top selling products (by total quantity sold)
@@ -1944,10 +1922,7 @@ class PowerSyncRepository {
     required DateTime startDate,
     required DateTime endDate,
   }) {
-    final startTs =
-        '${startDate.toUtc().toIso8601String().substring(0, 10)}T00:00:00';
-    final endTs =
-        '${endDate.toUtc().toIso8601String().substring(0, 10)}T23:59:59';
+    final (startTs, endTs) = wholeDays(startDate, endDate);
 
     if (branchId != null && branchId != 'all') {
       return _db
@@ -1957,24 +1932,25 @@ class PowerSyncRepository {
               SELECT *
               FROM sales
               WHERE tenant_id = ?
-                AND created_at >= ?
-                AND created_at <= ?
+                AND julianday(created_at) >= julianday(?)
+                AND julianday(created_at) < julianday(?)
                 AND branch_id = ?
             ),
             payments_scope AS (
               SELECT *
               FROM sale_payments
               WHERE tenant_id = ?
-                AND created_at >= ?
-                AND created_at <= ?
+                AND julianday(created_at) >= julianday(?)
+                AND julianday(created_at) < julianday(?)
                 AND branch_id = ?
             ),
             stock_scope AS (
-              SELECT st.quantity, st.reorder_level, p.cost_price
+              SELECT st.quantity, st.reorder_level, p.cost_price, p.is_service
               FROM stock st
-              LEFT JOIN products p ON p.id = st.product_id
+              JOIN products p ON p.id = st.product_id
               WHERE st.tenant_id = ?
                 AND st.branch_id = ?
+                AND p.deleted_at IS NULL
             )
             SELECT
               COUNT(*) FILTER (WHERE status = 'approved') AS approved_count,
@@ -1998,7 +1974,7 @@ class PowerSyncRepository {
                 0
               ) AS average_ticket,
               COALESCE(
-                (SELECT COUNT(*) FROM stock_scope WHERE quantity <= reorder_level AND quantity >= 0),
+                (SELECT COUNT(*) FROM stock_scope WHERE ${lowStockSql('')} AND COALESCE(is_service, 0) = 0),
                 0
               ) AS low_stock_count,
               COALESCE(
@@ -2030,21 +2006,22 @@ class PowerSyncRepository {
             SELECT *
             FROM sales
             WHERE tenant_id = ?
-              AND created_at >= ?
-              AND created_at <= ?
+              AND julianday(created_at) >= julianday(?)
+              AND julianday(created_at) < julianday(?)
           ),
           payments_scope AS (
             SELECT *
             FROM sale_payments
             WHERE tenant_id = ?
-              AND created_at >= ?
-              AND created_at <= ?
+              AND julianday(created_at) >= julianday(?)
+              AND julianday(created_at) < julianday(?)
           ),
           stock_scope AS (
-            SELECT st.quantity, st.reorder_level, p.cost_price
+            SELECT st.quantity, st.reorder_level, p.cost_price, p.is_service
             FROM stock st
-            LEFT JOIN products p ON p.id = st.product_id
+            JOIN products p ON p.id = st.product_id
             WHERE st.tenant_id = ?
+              AND p.deleted_at IS NULL
           )
           SELECT
             COUNT(*) FILTER (WHERE status = 'approved') AS approved_count,
@@ -2068,7 +2045,7 @@ class PowerSyncRepository {
               0
             ) AS average_ticket,
             COALESCE(
-              (SELECT COUNT(*) FROM stock_scope WHERE quantity <= reorder_level AND quantity >= 0),
+              (SELECT COUNT(*) FROM stock_scope WHERE ${lowStockSql('')} AND COALESCE(is_service, 0) = 0),
               0
             ) AS low_stock_count,
             COALESCE(
@@ -2097,10 +2074,7 @@ class PowerSyncRepository {
     required DateTime startDate,
     required DateTime endDate,
   }) {
-    final startTs =
-        '${startDate.toUtc().toIso8601String().substring(0, 10)}T00:00:00';
-    final endTs =
-        '${endDate.toUtc().toIso8601String().substring(0, 10)}T23:59:59';
+    final (startTs, endTs) = wholeDays(startDate, endDate);
 
     if (branchId != null && branchId != 'all') {
       return _db
@@ -2112,8 +2086,8 @@ class PowerSyncRepository {
               COALESCE(SUM(amount), 0) AS total
             FROM sale_payments
             WHERE tenant_id = ?
-              AND created_at >= ?
-              AND created_at <= ?
+              AND julianday(created_at) >= julianday(?)
+              AND julianday(created_at) < julianday(?)
               AND branch_id = ?
             GROUP BY COALESCE(NULLIF(payment_method, ''), 'unknown')
             ORDER BY total DESC
@@ -2132,8 +2106,8 @@ class PowerSyncRepository {
             COALESCE(SUM(amount), 0) AS total
           FROM sale_payments
           WHERE tenant_id = ?
-            AND created_at >= ?
-            AND created_at <= ?
+            AND julianday(created_at) >= julianday(?)
+            AND julianday(created_at) < julianday(?)
           GROUP BY COALESCE(NULLIF(payment_method, ''), 'unknown')
           ORDER BY total DESC
           ''',
@@ -2150,10 +2124,7 @@ class PowerSyncRepository {
     required DateTime endDate,
     int limit = 8,
   }) {
-    final startTs =
-        '${startDate.toUtc().toIso8601String().substring(0, 10)}T00:00:00';
-    final endTs =
-        '${endDate.toUtc().toIso8601String().substring(0, 10)}T23:59:59';
+    final (startTs, endTs) = wholeDays(startDate, endDate);
 
     final params = <dynamic>[tenantId, startTs, endTs];
     var branchFilter = '';
@@ -2176,8 +2147,8 @@ class PowerSyncRepository {
           JOIN products p ON si.product_id = p.id
           JOIN sales s ON si.sale_id = s.id
           WHERE s.tenant_id = ?
-            AND s.created_at >= ?
-            AND s.created_at <= ?
+            AND julianday(s.created_at) >= julianday(?)
+            AND julianday(s.created_at) < julianday(?)
             AND s.status = 'approved'
             AND s.fulfillment_status = 'fulfilled'$branchFilter
           GROUP BY p.id, p.name, p.image_url, p.base_price
@@ -2194,10 +2165,7 @@ class PowerSyncRepository {
     required DateTime startDate,
     required DateTime endDate,
   }) {
-    final startTs =
-        '${startDate.toUtc().toIso8601String().substring(0, 10)}T00:00:00';
-    final endTs =
-        '${endDate.toUtc().toIso8601String().substring(0, 10)}T23:59:59';
+    final (startTs, endTs) = wholeDays(startDate, endDate);
 
     if (branchId != null && branchId != 'all') {
       return _db
@@ -2206,8 +2174,8 @@ class PowerSyncRepository {
             SELECT status, COUNT(*) AS count
             FROM sales
             WHERE tenant_id = ?
-              AND created_at >= ?
-              AND created_at <= ?
+              AND julianday(created_at) >= julianday(?)
+              AND julianday(created_at) < julianday(?)
               AND branch_id = ?
             GROUP BY status
             ORDER BY count DESC
@@ -2223,8 +2191,8 @@ class PowerSyncRepository {
           SELECT status, COUNT(*) AS count
           FROM sales
           WHERE tenant_id = ?
-            AND created_at >= ?
-            AND created_at <= ?
+            AND julianday(created_at) >= julianday(?)
+            AND julianday(created_at) < julianday(?)
           GROUP BY status
           ORDER BY count DESC
           ''',
@@ -2264,356 +2232,38 @@ class PowerSyncRepository {
         .map((results) => results.map((row) => Profile.fromMap(row)).toList());
   }
 
-  /// Watch daily sales aggregated data for charts (last [days] days)
-  Stream<List<Map<String, dynamic>>> watchDailySalesData({
-    String? branchId,
-    int days = 7,
-  }) {
-    final startDate = DateTime.now()
-        .toUtc()
-        .subtract(Duration(days: days - 1))
-        .toIso8601String()
-        .substring(0, 10);
-
-    var branchFilter = '';
-    final params = <dynamic>['${startDate}T00:00:00'];
-
-    if (branchId != null && branchId != 'all') {
-      branchFilter = ' AND branch_id = ?';
-      params.add(branchId);
-    }
-
-    return _db
-        .watch('''SELECT substr(created_at, 1, 10) as day,
-                    COALESCE(SUM(grand_total), 0)  as revenue,
-                    COUNT(*)                        as order_count
-             FROM sales
-             WHERE status NOT IN ('draft', 'voided', 'rejected', 'pending_approval')
-               AND created_at >= ?$branchFilter
-             GROUP BY substr(created_at, 1, 10)
-             ORDER BY day ASC''', parameters: params)
-        .map((rows) => rows.toList());
-  }
-
-  /// Snapshot-aware daily chart data.
-  /// Uses server-generated daily snapshots and fills any missing days from
-  /// transactional sales aggregation.
-  Stream<List<Map<String, dynamic>>> watchDailySalesDataSmart({
+  /// `day`, `revenue` and `order_count` for each local day with sales.
+  Stream<List<Map<String, dynamic>>> watchDailySales({
     required String tenantId,
     String? branchId,
     required DateTime startDate,
     required DateTime endDate,
   }) {
-    final startTsString =
-        '${startDate.toUtc().toIso8601String().substring(0, 10)}T00:00:00';
-    final endTsString =
-        '${endDate.toUtc().toIso8601String().substring(0, 10)}T23:59:59';
-    final startDay = startDate.toUtc().toIso8601String().substring(0, 10);
-    final endDay = endDate.toUtc().toIso8601String().substring(0, 10);
-
-    if (branchId != null && branchId != 'all') {
-      return _db
-          .watch(
-            '''
-            WITH snapshot_data AS (
-              SELECT
-                snapshot_date AS day,
-                COALESCE(SUM(gross_sales), 0) AS revenue,
-                COALESCE(SUM(orders_count), 0) AS order_count
-              FROM daily_kpi_snapshots
-              WHERE tenant_id = ?
-                AND snapshot_date >= ?
-                AND snapshot_date <= ?
-                AND branch_id = ?
-              GROUP BY snapshot_date
-            ),
-            raw_range AS (
-              SELECT
-                substr(created_at, 1, 10) AS day,
-                COALESCE(SUM(grand_total), 0) AS revenue,
-                COUNT(*) AS order_count
-              FROM sales
-              WHERE tenant_id = ?
-                AND status NOT IN ('draft', 'voided', 'rejected', 'pending_approval')
-                AND created_at >= ?
-                AND created_at <= ?
-                AND branch_id = ?
-              GROUP BY substr(created_at, 1, 10)
-            )
-            SELECT day, revenue, order_count
-            FROM snapshot_data
-            UNION ALL
-            SELECT r.day, r.revenue, r.order_count
-            FROM raw_range r
-            WHERE NOT EXISTS (SELECT 1 FROM snapshot_data s WHERE s.day = r.day)
-            ORDER BY day ASC
-            ''',
-            parameters: [
-              tenantId,
-              startDay,
-              endDay,
-              branchId,
-              tenantId,
-              startTsString,
-              endTsString,
-              branchId,
-            ],
-          )
-          .map((rows) => rows.toList());
-    }
-
-    return _db
-        .watch(
-          '''
-          WITH snapshot_data AS (
-            SELECT
-              snapshot_date AS day,
-              COALESCE(SUM(gross_sales), 0) AS revenue,
-              COALESCE(SUM(orders_count), 0) AS order_count
-            FROM daily_kpi_snapshots
-            WHERE tenant_id = ?
-              AND snapshot_date >= ?
-              AND snapshot_date <= ?
-            GROUP BY snapshot_date
-          ),
-          raw_range AS (
-            SELECT
-              substr(created_at, 1, 10) AS day,
-              COALESCE(SUM(grand_total), 0) AS revenue,
-              COUNT(*) AS order_count
-            FROM sales
-            WHERE tenant_id = ?
-              AND status NOT IN ('draft', 'voided', 'rejected', 'pending_approval')
-              AND created_at >= ?
-              AND created_at <= ?
-            GROUP BY substr(created_at, 1, 10)
-          )
-          SELECT day, revenue, order_count
-          FROM snapshot_data
-          UNION ALL
-          SELECT r.day, r.revenue, r.order_count
-          FROM raw_range r
-          WHERE NOT EXISTS (SELECT 1 FROM snapshot_data s WHERE s.day = r.day)
-          ORDER BY day ASC
-          ''',
-          parameters: [
-            tenantId,
-            startDay,
-            endDay,
-            tenantId,
-            startTsString,
-            endTsString,
-          ],
-        )
-        .map((rows) => rows.toList());
+    final q = dailySalesQuery(
+      tenantId: tenantId,
+      branchId: branchId,
+      startDate: startDate,
+      endDate: endDate,
+      utcOffset: DateTime.now().timeZoneOffset,
+    );
+    return _db.watch(q.sql, parameters: q.args).map((rows) => rows.toList());
   }
 
-  /// Watches the weekly profit based on the historically recorded `cost_price` in `sale_items`.
+  /// Profit by week, from the `cost_price` recorded on each `sale_items` row.
   Stream<List<Map<String, dynamic>>> watchWeeklyProfit({
     required String tenantId,
     String? branchId,
     required DateTime startDate,
     required DateTime endDate,
   }) {
-    final startTs =
-        '${startDate.toUtc().toIso8601String().substring(0, 10)}T00:00:00';
-    final endTs =
-        '${endDate.toUtc().toIso8601String().substring(0, 10)}T23:59:59';
-
-    String sql = '''
-      WITH invoice_profit AS (
-        SELECT 
-          s.id,
-          s.created_at,
-          COALESCE(s.discount_amount, 0) as discount_amount,
-          SUM(si.total) as items_revenue,
-          SUM(si.cost_price * si.quantity) as items_cost
-        FROM sales s
-        JOIN sale_items si ON s.id = si.sale_id
-        WHERE s.tenant_id = ?
-          AND s.created_at >= ?
-          AND s.created_at <= ?
-          AND s.status NOT IN ('draft', 'voided', 'rejected', 'pending_approval')
-    ''';
-
-    final params = <dynamic>[tenantId, startTs, endTs];
-
-    if (branchId != null && branchId != 'all') {
-      sql += ' AND s.branch_id = ?';
-      params.add(branchId);
-    }
-
-    sql += '''
-        GROUP BY s.id, s.created_at, s.discount_amount
-      )
-      SELECT 
-        strftime('%Y-%W', created_at) as week,
-        MIN(created_at) as week_start,
-        SUM(items_revenue - discount_amount - items_cost) as profit,
-        SUM(items_revenue - discount_amount) as revenue,
-        COUNT(id) as invoice_count
-      FROM invoice_profit
-      GROUP BY strftime('%Y-%W', created_at)
-      ORDER BY week DESC
-    ''';
-
-    return _db.watch(sql, parameters: params).map((rows) => rows.toList());
-  }
-
-  /// Snapshot-aware KPI row for today's dashboard metrics.
-  /// If today's snapshot does not exist, this falls back to transactional data.
-  Stream<Map<String, dynamic>> watchTodayKpiSnapshotSmart({
-    required String tenantId,
-    String? branchId,
-  }) {
-    final todayDate = DateTime.now().toUtc().toIso8601String().substring(0, 10);
-    final todayStartTs = '${todayDate}T00:00:00';
-
-    if (branchId != null && branchId != 'all') {
-      return _db
-          .watch(
-            '''
-            WITH snap AS (
-              SELECT
-                COALESCE(SUM(orders_count), 0) AS orders_count,
-                COALESCE(SUM(gross_sales), 0) AS gross_sales,
-                COALESCE(SUM(payments_collected), 0) AS payments_collected,
-                COALESCE(SUM(pending_approval_count), 0) AS pending_approval_count,
-                COALESCE(SUM(low_stock_count), 0) AS low_stock_count,
-                COALESCE(SUM(inventory_value), 0) AS inventory_value,
-                COUNT(*) AS row_count
-              FROM daily_kpi_snapshots
-              WHERE tenant_id = ?
-                AND branch_id = ?
-                AND snapshot_date = ?
-            ),
-            raw_sales AS (
-              SELECT
-                COUNT(*) FILTER (
-                  WHERE status NOT IN ('draft', 'voided', 'rejected', 'pending_approval')
-                ) AS orders_count,
-                COALESCE(
-                  SUM(CASE WHEN status NOT IN ('draft', 'voided', 'rejected') THEN grand_total ELSE 0 END),
-                  0
-                ) AS gross_sales,
-                COUNT(*) FILTER (WHERE status = 'pending_approval') AS pending_approval_count
-              FROM sales
-              WHERE tenant_id = ?
-                AND branch_id = ?
-                AND created_at >= ?
-            ),
-            raw_payments AS (
-              SELECT COALESCE(SUM(amount), 0) AS payments_collected
-              FROM sale_payments
-              WHERE tenant_id = ?
-                AND branch_id = ?
-                AND created_at >= ?
-            ),
-            raw_stock AS (
-              SELECT
-                COUNT(*) FILTER (WHERE quantity <= reorder_level AND quantity >= 0) AS low_stock_count,
-                COALESCE(
-                  SUM(CASE WHEN st.quantity > 0 THEN st.quantity * COALESCE(p.cost_price, 0) ELSE 0 END),
-                  0
-                ) AS inventory_value
-              FROM stock st
-              LEFT JOIN products p ON p.id = st.product_id
-              WHERE st.tenant_id = ?
-                AND st.branch_id = ?
-            )
-            SELECT
-              CASE WHEN snap.row_count > 0 THEN snap.orders_count ELSE raw_sales.orders_count END AS orders_count,
-              CASE WHEN snap.row_count > 0 THEN snap.gross_sales ELSE raw_sales.gross_sales END AS gross_sales,
-              CASE WHEN snap.row_count > 0 THEN snap.payments_collected ELSE raw_payments.payments_collected END AS payments_collected,
-              CASE WHEN snap.row_count > 0 THEN snap.pending_approval_count ELSE raw_sales.pending_approval_count END AS pending_approval_count,
-              CASE WHEN snap.row_count > 0 THEN snap.low_stock_count ELSE raw_stock.low_stock_count END AS low_stock_count,
-              CASE WHEN snap.row_count > 0 THEN snap.inventory_value ELSE raw_stock.inventory_value END AS inventory_value
-            FROM snap, raw_sales, raw_payments, raw_stock
-            ''',
-            parameters: [
-              tenantId,
-              branchId,
-              todayDate,
-              tenantId,
-              branchId,
-              todayStartTs,
-              tenantId,
-              branchId,
-              todayStartTs,
-              tenantId,
-              branchId,
-            ],
-          )
-          .map((rows) => rows.isEmpty ? <String, dynamic>{} : rows.first);
-    }
-
-    return _db
-        .watch(
-          '''
-          WITH snap AS (
-            SELECT
-              COALESCE(SUM(orders_count), 0) AS orders_count,
-              COALESCE(SUM(gross_sales), 0) AS gross_sales,
-              COALESCE(SUM(payments_collected), 0) AS payments_collected,
-              COALESCE(SUM(pending_approval_count), 0) AS pending_approval_count,
-              COALESCE(SUM(low_stock_count), 0) AS low_stock_count,
-              COALESCE(SUM(inventory_value), 0) AS inventory_value,
-              COUNT(*) AS row_count
-            FROM daily_kpi_snapshots
-            WHERE tenant_id = ?
-              AND snapshot_date = ?
-          ),
-          raw_sales AS (
-            SELECT
-              COUNT(*) FILTER (
-                WHERE status NOT IN ('draft', 'voided', 'rejected', 'pending_approval')
-              ) AS orders_count,
-              COALESCE(
-                SUM(CASE WHEN status NOT IN ('draft', 'voided', 'rejected') THEN grand_total ELSE 0 END),
-                0
-              ) AS gross_sales,
-              COUNT(*) FILTER (WHERE status = 'pending_approval') AS pending_approval_count
-            FROM sales
-            WHERE tenant_id = ?
-              AND created_at >= ?
-          ),
-          raw_payments AS (
-            SELECT COALESCE(SUM(amount), 0) AS payments_collected
-            FROM sale_payments
-            WHERE tenant_id = ?
-              AND created_at >= ?
-          ),
-          raw_stock AS (
-            SELECT
-              COUNT(*) FILTER (WHERE quantity <= reorder_level AND quantity >= 0) AS low_stock_count,
-              COALESCE(
-                SUM(CASE WHEN st.quantity > 0 THEN st.quantity * COALESCE(p.cost_price, 0) ELSE 0 END),
-                0
-              ) AS inventory_value
-            FROM stock st
-            LEFT JOIN products p ON p.id = st.product_id
-            WHERE st.tenant_id = ?
-          )
-          SELECT
-            CASE WHEN snap.row_count > 0 THEN snap.orders_count ELSE raw_sales.orders_count END AS orders_count,
-            CASE WHEN snap.row_count > 0 THEN snap.gross_sales ELSE raw_sales.gross_sales END AS gross_sales,
-            CASE WHEN snap.row_count > 0 THEN snap.payments_collected ELSE raw_payments.payments_collected END AS payments_collected,
-            CASE WHEN snap.row_count > 0 THEN snap.pending_approval_count ELSE raw_sales.pending_approval_count END AS pending_approval_count,
-            CASE WHEN snap.row_count > 0 THEN snap.low_stock_count ELSE raw_stock.low_stock_count END AS low_stock_count,
-            CASE WHEN snap.row_count > 0 THEN snap.inventory_value ELSE raw_stock.inventory_value END AS inventory_value
-          FROM snap, raw_sales, raw_payments, raw_stock
-          ''',
-          parameters: [
-            tenantId,
-            todayDate,
-            tenantId,
-            todayStartTs,
-            tenantId,
-            todayStartTs,
-            tenantId,
-          ],
-        )
-        .map((rows) => rows.isEmpty ? <String, dynamic>{} : rows.first);
+    final q = weeklyProfitQuery(
+      tenantId: tenantId,
+      branchId: branchId,
+      startDate: startDate,
+      endDate: endDate,
+      utcOffset: DateTime.now().timeZoneOffset,
+    );
+    return _db.watch(q.sql, parameters: q.args).map((rows) => rows.toList());
   }
 
   Stream<SyncStatus> get syncStatus => _db.statusStream;
@@ -2716,6 +2366,7 @@ class PowerSyncRepository {
       LEFT JOIN available   av ON av.product_id = p.id
       LEFT JOIN item_groups ig ON ig.id = p.item_group_id
       WHERE p.tenant_id = ?
+        AND p.deleted_at IS NULL
         AND (p.is_service IS NULL OR p.is_service = 0)
       ORDER BY p.name ASC
     ''';
@@ -2786,12 +2437,12 @@ class PowerSyncRepository {
       params.add(branchId);
     }
     if (startDate != null) {
-      sql += ' AND created_at >= ?';
-      params.add(startDate.toIso8601String());
+      sql += ' AND julianday(created_at) >= julianday(?)';
+      params.add(wholeDays(startDate, startDate).$1);
     }
     if (endDate != null) {
-      sql += ' AND created_at <= ?';
-      params.add(endDate.toIso8601String());
+      sql += ' AND julianday(created_at) < julianday(?)';
+      params.add(wholeDays(endDate, endDate).$2);
     }
     sql += ' ORDER BY created_at DESC';
 
@@ -2816,16 +2467,16 @@ class PowerSyncRepository {
     List<Object?> paramsSales = [tenantId];
 
     if (startDate != null) {
-      dateFilterComm += ' AND created_at >= ?';
-      dateFilterSales += ' AND created_at >= ?';
-      paramsComm.add(startDate.toIso8601String());
-      paramsSales.add(startDate.toIso8601String());
+      dateFilterComm += ' AND julianday(created_at) >= julianday(?)';
+      dateFilterSales += ' AND julianday(created_at) >= julianday(?)';
+      paramsComm.add(wholeDays(startDate, startDate).$1);
+      paramsSales.add(wholeDays(startDate, startDate).$1);
     }
     if (endDate != null) {
-      dateFilterComm += ' AND created_at <= ?';
-      dateFilterSales += ' AND created_at <= ?';
-      paramsComm.add(endDate.toIso8601String());
-      paramsSales.add(endDate.toIso8601String());
+      dateFilterComm += ' AND julianday(created_at) < julianday(?)';
+      dateFilterSales += ' AND julianday(created_at) < julianday(?)';
+      paramsComm.add(wholeDays(endDate, endDate).$2);
+      paramsSales.add(wholeDays(endDate, endDate).$2);
     }
 
     if (branchId != null && branchId != 'all') {

@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:zynk/core/providers/app_providers.dart';
 import 'package:zynk/core/models/schema_models.dart';
-import 'package:intl_phone_field/intl_phone_field.dart';
+import 'package:zynk/shared/widgets/phone_field.dart';
 import 'package:uuid/uuid.dart';
 import 'package:zynk/core/widgets/app_drawer.dart';
 import 'package:zynk/core/utils/responsive_modal.dart';
@@ -274,21 +274,15 @@ void _showBranchFormSheet(BuildContext context, WidgetRef ref, Branch? branch) {
                       : null,
                 ),
                 const SizedBox(height: 16),
-                IntlPhoneField(
-                  initialValue: phone.startsWith('+254')
-                      ? phone.substring(4)
-                      : phone,
+                PhoneField(
+                  initialValue: phone,
                   decoration: InputDecoration(
                     labelText: 'Phone',
-                    prefixIcon: const PhosphorIcon(
-                      PhosphorIconsRegular.phone,
-                    ),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(16),
                     ),
                   ),
-                  initialCountryCode: 'KE',
-                  onChanged: (p) => phone = p.completeNumber,
+                  onChanged: (value, _) => phone = value,
                 ),
                 const SizedBox(height: 24),
                 FilledButton(
