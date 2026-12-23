@@ -62,6 +62,7 @@ class PhoneField extends StatefulWidget {
 class _PhoneFieldState extends State<PhoneField> {
   late final TextEditingController _ctrl;
   late PhoneCountry _country = phoneCountries.first;
+  late final String _stored;
 
   @override
   void initState() {
@@ -80,6 +81,7 @@ class _PhoneFieldState extends State<PhoneField> {
       }
     }
     if (_ctrl.text.isEmpty) _ctrl.text = initial;
+    _stored = toE164(_country.dial, _ctrl.text);
   }
 
   @override
@@ -96,11 +98,20 @@ class _PhoneFieldState extends State<PhoneField> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return TextField(
+    return TextFormField(
       controller: _ctrl,
       keyboardType: TextInputType.phone,
       inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9 +]'))],
       onChanged: (_) => _emit(),
+      validator: (text) {
+        final number = toE164(_country.dial, text ?? '');
+        // One saved before must not stop the rest of the form.
+        return number.isEmpty ||
+                number == _stored ||
+                isPlausiblePhone(_country.dial, text!)
+            ? null
+            : 'This number is too short or too long';
+      },
       decoration: widget.decoration.copyWith(
         prefixIcon: PopupMenuButton<PhoneCountry>(
           tooltip: 'Country code',

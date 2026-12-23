@@ -24,6 +24,7 @@ void main() {
     WidgetTester tester, {
     required InvoiceStatus status,
     double paid = 0,
+    double total = 100,
   }) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -69,7 +70,7 @@ void main() {
                 branchId: 'b',
                 invoiceNumber: 'INV-1',
                 status: status,
-                grandTotal: 100,
+                grandTotal: total,
                 amountPaid: paid,
                 paymentStatus: paid > 0
                     ? PaymentStatus.partiallyPaid
@@ -150,5 +151,21 @@ void main() {
     await tap(tester, 'Reject');
     await tap(tester, 'Cancel');
     expect(service.done, isEmpty);
+  });
+
+  testWidgets('a payment is offered to the cent, with no overpayment', (
+    tester,
+  ) async {
+    await open(tester, status: InvoiceStatus.approved, total: 2028.75);
+    await tester.tapAt(const Offset(10, 10)); // Closes the menu.
+    await tester.pumpAndSettle();
+    await tap(tester, 'Record Payment');
+    expect(find.text('2,028.75'), findsOne);
+    await tester.enterText(find.byType(TextField).last, 'REF');
+    await tester.pump();
+    await tester.tap(find.byType(FilledButton).last);
+    await tester.pumpAndSettle();
+    expect(find.text('Overpayment'), findsNothing);
+    expect(service.done, ['pay 2028.75']);
   });
 }

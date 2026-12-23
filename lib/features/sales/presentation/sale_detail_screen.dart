@@ -2289,9 +2289,7 @@ class _RecordPaymentSheetState extends ConsumerState<_RecordPaymentSheet> {
   @override
   void initState() {
     super.initState();
-    _amountController.text = CurrencyHelper.format(widget.sale.remainingBalance)
-        .replaceAll('KES ', '')
-        .trim();
+    _amountController.text = CurrencyHelper.price(widget.sale.remainingBalance);
   }
 
   @override
@@ -2308,7 +2306,7 @@ class _RecordPaymentSheetState extends ConsumerState<_RecordPaymentSheet> {
       builder: (ctx) => AlertDialog(
         title: const Text('Overpayment'),
         content: Text(
-          'This payment is ${CurrencyHelper.format(excess)} more than the '
+          'This payment is KES ${CurrencyHelper.price(excess)} more than the '
           'outstanding balance. Record the overpayment anyway?',
         ),
         actions: [
@@ -2414,7 +2412,7 @@ class _RecordPaymentSheetState extends ConsumerState<_RecordPaymentSheet> {
             const SizedBox(height: 20),
             TextField(
               controller: _amountController,
-              keyboardType: TextInputType.number,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
               inputFormatters: [CurrencyInputFormatter()],
               decoration: const InputDecoration(
                 labelText: 'Amount (KES)',
