@@ -41,6 +41,56 @@ class _SaleActionLoadingNotifier extends Notifier<String?> {
   void set(String? action) => state = action;
 }
 
+/// Asks why. Null when the person changes their mind.
+Future<String?> _askReason(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required String button,
+}) {
+  var reason = '';
+  return showDialog<String>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(body),
+              const SizedBox(height: 16),
+              TextField(
+                autofocus: true,
+                textCapitalization: TextCapitalization.sentences,
+                minLines: 1,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Reason'),
+                onChanged: (text) => setState(() => reason = text.trim()),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: reason.isEmpty
+                ? null
+                : () => Navigator.pop(context, reason),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+            child: Text(button),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class _PrintablePayload {
   final pw.Document document;
   final String fileName;
@@ -132,9 +182,7 @@ class SaleDetailScreen extends ConsumerWidget {
               Builder(
                 builder: (ctx) {
                   final items = <PopupMenuEntry<String>>[
-                    if (sale.status == InvoiceStatus.pendingApproval &&
-                        sale.amountPaid <= 0 &&
-                        canEdit)
+                    if (sale.status == InvoiceStatus.pendingApproval && canEdit)
                       const PopupMenuItem(
                         value: 'edit',
                         child: Text('Edit Invoice'),
@@ -164,6 +212,7 @@ class SaleDetailScreen extends ConsumerWidget {
                         child: Text('Final Approve (Fast-Track)'),
                       ),
                     if (sale.status == InvoiceStatus.pendingApproval &&
+                        sale.amountPaid <= 0 &&
                         canSubmitApproval)
                       const PopupMenuItem(
                         value: 'reject',
@@ -612,13 +661,13 @@ class SaleDetailScreen extends ConsumerWidget {
           }
           return;
         case 'edit_approved':
-          // Unapprove first (reverses stock + payments), then navigate to edit
+          // Unapprove first (reverses stock), then navigate to edit
           final confirmedEdit = await showDialog<bool>(
             context: context,
             builder: (dialogContext) => AlertDialog(
               title: const Text('Edit Approved Invoice?'),
               content: const Text(
-                'This will revert the invoice to Pending Approval, reverse any stock releases and recorded payments. You will need to re-approve after editing.',
+                'This will revert the invoice to Pending Approval. Payments stay on it. Released goods go back in stock, and need releasing again. You will need to re-approve after editing.',
               ),
               actions: [
                 TextButton(
@@ -777,7 +826,7 @@ class SaleDetailScreen extends ConsumerWidget {
             builder: (dialogContext) => AlertDialog(
               title: const Text('Unapprove Invoice?'),
               content: const Text(
-                'This will revert the invoice to Pending Approval. Any fulfilled stock will be reversed and recorded payments will be deleted.',
+                'This will revert the invoice to Pending Approval. Payments stay on it. Released goods go back in stock, and need releasing again.',
               ),
               actions: [
                 TextButton(
@@ -810,10 +859,17 @@ class SaleDetailScreen extends ConsumerWidget {
           break;
 
         case 'reject':
+          final reason = await _askReason(
+            context,
+            title: 'Reject Invoice?',
+            body: 'The invoice is marked as rejected. This cannot be undone.',
+            button: 'Reject',
+          );
+          if (reason == null) return;
           await service.rejectSale(
             sale.id,
             tenantId: sale.tenantId,
-            reason: 'Rejected by manager',
+            reason: reason,
           );
           ref.invalidate(saleDetailProvider(sale.id));
           if (context.mounted) {
@@ -834,38 +890,24 @@ class SaleDetailScreen extends ConsumerWidget {
           }
           break;
         case 'void':
-          final confirmed = await showDialog<bool>(
-            context: context,
-            builder: (dialogContext) => AlertDialog(
-              title: const Text('Void Sale?'),
-              content: const Text(
+          final reason = await _askReason(
+            context,
+            title: 'Void Sale?',
+            body:
                 'This will reverse stock and void the invoice. This action cannot be undone.',
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, false),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(dialogContext, true),
-                  style: FilledButton.styleFrom(backgroundColor: Colors.red),
-                  child: const Text('Void'),
-                ),
-              ],
-            ),
+            button: 'Void',
           );
-          if (confirmed == true) {
-            await service.voidSale(
-              sale.id,
-              tenantId: sale.tenantId,
-              reason: 'Voided by user',
-            );
-            ref.invalidate(saleDetailProvider(sale.id));
-            if (context.mounted) {
-              ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(const SnackBar(content: Text('Invoice voided')));
-            }
+          if (reason == null) return;
+          await service.voidSale(
+            sale.id,
+            tenantId: sale.tenantId,
+            reason: reason,
+          );
+          ref.invalidate(saleDetailProvider(sale.id));
+          if (context.mounted) {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(const SnackBar(content: Text('Invoice voided')));
           }
           break;
         case 'delete_sale':
@@ -874,7 +916,7 @@ class SaleDetailScreen extends ConsumerWidget {
             builder: (dialogContext) => AlertDialog(
               title: const Text('Delete Invoice?'),
               content: const Text(
-                'This will permanently delete the invoice, all payments, and reverse stock. This action cannot be undone.',
+                'This will permanently delete the invoice and put released goods back in stock. This action cannot be undone.',
               ),
               actions: [
                 TextButton(
@@ -1804,7 +1846,7 @@ class _PaymentsList extends ConsumerWidget {
                           builder: (dialogContext) => AlertDialog(
                             title: const Text('Delete Payment?'),
                             content: const Text(
-                              'This will reverse the payment amount and update payment/release state as needed. Continue?',
+                              'This takes the payment off the invoice, so the amount is owed again. Released goods stay released. Continue?',
                             ),
                             actions: [
                               TextButton(

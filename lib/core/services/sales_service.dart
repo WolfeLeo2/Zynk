@@ -363,7 +363,7 @@ class SalesService {
   }
 
   /// Reverts an approved invoice back to pending_approval.
-  /// Reverses stock (if fulfilled) and deletes all recorded payments.
+  /// Puts released goods back in stock. Payments stay on it.
   /// Available to anyone with the approve_invoices permission.
   Future<Map<String, dynamic>> unapproveSale(
     String saleId, {
@@ -399,8 +399,7 @@ class SalesService {
     });
   }
 
-  /// Delete a payment from a sale (admin only).
-  /// Recalculates amount_paid and may reverse fulfillment.
+  /// Takes one payment off a sale. Needs Delete Sales.
   Future<Map<String, dynamic>> deletePayment({
     required String saleId,
     required String paymentId,
@@ -413,8 +412,7 @@ class SalesService {
     });
   }
 
-  /// Delete a sale entirely (admin only).
-  /// Reverses stock if fulfilled, removes all child records.
+  /// Deletes a sale with no payments, and puts released goods back in stock.
   Future<Map<String, dynamic>> deleteSale({
     required String saleId,
     required String tenantId,

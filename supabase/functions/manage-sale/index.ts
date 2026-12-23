@@ -17,8 +17,8 @@ const ACTION_PERMISSIONS: Record<string, string> = {
     apply_credit: "issue_credit_notes",
     submit_for_approval: "create_invoices",
     fulfill_sale: "record_payments",
-    delete_payment: "approve_invoices",
-    delete_sale: "approve_invoices",
+    delete_payment: "delete_sales",
+    delete_sale: "delete_sales",
     unapprove_sale: "approve_invoices",
     final_approve_sale: "approve_invoices",
 };
@@ -171,8 +171,8 @@ Deno.serve(async (req: Request) => {
                     throw new Error("Missing required fields: customer_id, salesperson_id, items");
                 }
 
-                // Lock, re-check (pending, unpaid), recompute totals and replace
-                // the items in one transaction. See 20261103000000_atomic_invoice_edit.sql.
+                // Lock, re-check (pending), recompute totals and replace
+                // the items in one transaction. See 20261222000250_edit_keeps_payments.sql.
                 const { data: result, error: rpcError } = await supabase.rpc("update_invoice_draft_v2", {
                     p_sale_id: saleId,
                     p_tenant_id: tenantId,
@@ -580,7 +580,7 @@ Deno.serve(async (req: Request) => {
                         fulfillment_status: "unfulfilled",
                         approved_by: userId,
                         approval_count: 0,
-                        notes: params.reason || "Rejected",
+                        // The reason is on the approval record; the notes stay.
                         updated_at: now,
                     })
                     .eq("id", saleId)
@@ -681,99 +681,13 @@ Deno.serve(async (req: Request) => {
             }
 
             case "unapprove_sale": {
-                const { data: sale } = await supabase
-                    .from("sales")
-                    .select("id, tenant_id, branch_id, status, fulfillment_status, amount_paid, sale_items(product_id, quantity)")
-                    .eq("id", saleId)
-                    .single();
-
-                if (!sale) throw new Error("Sale not found.");
-
-                if (sale.status !== "approved") {
-                    throw new Error(`Only approved invoices can be unapproved. Current status: ${sale.status}`);
-                }
-
-                // 1. Reverse stock if fulfilled
-                const restockedItems: Array<{ product_id: string; quantity: number }> = [];
-
-                if (sale.fulfillment_status === "fulfilled") {
-                    for (const item of (sale as any).sale_items || []) {
-                        const quantity = Number(item.quantity || 0);
-                        if (quantity <= 0) continue;
-
-                        const { error: incrementError } = await supabase.rpc("increment_stock", {
-                            p_product_id: item.product_id,
-                            p_branch_id: sale.branch_id,
-                            p_quantity: quantity,
-                        });
-
-                        if (incrementError) {
-                            // Roll back any stock we already incremented
-                            for (const reverted of restockedItems) {
-                                await supabase.rpc("decrement_stock", {
-                                    p_product_id: reverted.product_id,
-                                    p_branch_id: sale.branch_id,
-                                    p_quantity: reverted.quantity,
-                                });
-                            }
-                            throw new Error(`Stock rollback failed: ${incrementError.message}`);
-                        }
-
-                        restockedItems.push({ product_id: item.product_id, quantity });
-                    }
-                }
-
-                // 2. Delete all payments for this sale
-                const { error: deletePaymentsError } = await supabase
-                    .from("sale_payments")
-                    .delete()
-                    .eq("sale_id", saleId);
-
-                if (deletePaymentsError) {
-                    // Roll back stock restores
-                    for (const reverted of restockedItems) {
-                        await supabase.rpc("decrement_stock", {
-                            p_product_id: reverted.product_id,
-                            p_branch_id: sale.branch_id,
-                            p_quantity: reverted.quantity,
-                        });
-                    }
-                    throw new Error(`Payment deletion failed: ${deletePaymentsError.message}`);
-                }
-
-                // 3. Delete all approval records for this sale
-                const { error: deleteApprovalsError } = await supabase
-                    .from("sale_approvals")
-                    .delete()
-                    .eq("sale_id", saleId);
-
-                if (deleteApprovalsError) {
-                    throw new Error(`Approval records deletion failed: ${deleteApprovalsError.message}`);
-                }
-
-                // 4. Reset the sale status
-                const { error: updateError } = await supabase
-                    .from("sales")
-                    .update({
-                        status: "pending_approval",
-                        approval_count: 0,
-                        approved_by: null,
-                        amount_paid: 0,
-                        payment_status: "unpaid",
-                        fulfillment_status: "unfulfilled",
-                        completed_at: null,
-                        updated_at: now,
-                    })
-                    .eq("id", saleId);
-
-                if (updateError) {
-                    throw new Error(`Unapprove update failed: ${updateError.message}`);
-                }
-
-                // Back to pending_approval → commission is regenerated on re-approval.
-                await supabase.from("commissions").delete().eq("sale_id", saleId).eq("status", "pending");
-
-                return jsonResponse({ status: "pending_approval", sale_id: saleId });
+                // Payments stay. Released goods go back in stock, once.
+                const { data: result, error } = await supabase.rpc("unapprove_sale_v1", {
+                    p_sale_id: saleId,
+                    p_tenant_id: tenantId,
+                });
+                if (error) throw new Error(error.message);
+                return jsonResponse(result);
             }
 
             case "final_approve_sale": {
@@ -892,60 +806,15 @@ Deno.serve(async (req: Request) => {
             }
 
             case "delete_payment": {
-                const { payment_id } = params;
-                if (!payment_id) throw new Error("Missing payment_id");
+                if (!params.payment_id) throw new Error("Missing payment_id");
 
-                const { data: payment } = await supabase
-                    .from("sale_payments")
-                    .select("*")
-                    .eq("id", payment_id)
-                    .eq("sale_id", saleId)
-                    .single();
-
-                if (!payment) throw new Error("Payment not found");
-
-                const { data: sale } = await supabase
-                    .from("sales")
-                    .select("*")
-                    .eq("id", saleId)
-                    .single();
-
-                if (!sale) throw new Error("Sale not found");
-
-                const newAmountPaid = Math.max(0, (sale.amount_paid || 0) - (payment.amount || 0));
-                const grandTotal = sale.grand_total || 0;
-
-                let newPaymentStatus = "partially_paid";
-                if (newAmountPaid <= 0) {
-                    newPaymentStatus = "unpaid";
-                } else if (newAmountPaid >= grandTotal) {
-                    newPaymentStatus = "paid";
-                }
-
-                const { error: updateError } = await supabase
-                    .from("sales")
-                    .update({
-                        amount_paid: newAmountPaid,
-                        payment_status: newPaymentStatus,
-                        completed_at: null,
-                        updated_at: now,
-                    })
-                    .eq("id", saleId);
-
-                if (updateError) throw new Error(`Sale update failed: ${updateError.message}`);
-
-                const { error: deleteError } = await supabase
-                    .from("sale_payments")
-                    .delete()
-                    .eq("id", payment_id);
-
-                if (deleteError) throw new Error(`Payment deletion failed: ${deleteError.message}`);
-
-                return jsonResponse({
-                    sale_id: saleId,
-                    amount_paid: newAmountPaid,
-                    payment_status: newPaymentStatus,
+                const { data: result, error } = await supabase.rpc("remove_sale_payment_v1", {
+                    p_payment_id: params.payment_id,
+                    p_sale_id: saleId,
+                    p_tenant_id: tenantId,
                 });
+                if (error) throw new Error(error.message);
+                return jsonResponse(result);
             }
 
             case "delete_sale": {
@@ -956,6 +825,9 @@ Deno.serve(async (req: Request) => {
                     .single();
 
                 if (!sale) throw new Error("Sale not found");
+                if ((sale.amount_paid || 0) > 0) {
+                    throw new Error("Cannot delete an invoice with recorded payments. Remove the payments first.");
+                }
 
                 if (sale.fulfillment_status === "fulfilled") {
                     for (const item of sale.sale_items || []) {

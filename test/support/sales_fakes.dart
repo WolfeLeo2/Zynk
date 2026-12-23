@@ -52,4 +52,32 @@ class FakeSalesService extends Fake implements SalesService {
     updated.add(items);
     return {};
   }
+
+  /// What was done, as 'action reason'.
+  final done = <String>[];
+
+  @override
+  Future<Map<String, dynamic>> unapproveSale(
+    String saleId, {
+    required String tenantId,
+  }) async => _did('unapprove');
+
+  @override
+  Future<Map<String, dynamic>> rejectSale(
+    String saleId, {
+    required String tenantId,
+    String? reason,
+  }) async => _did('reject $reason');
+
+  @override
+  Future<Map<String, dynamic>> voidSale(
+    String saleId, {
+    required String tenantId,
+    String? reason,
+  }) async => _did('void $reason');
+
+  Map<String, dynamic> _did(String what) {
+    done.add(what);
+    return {};
+  }
 }

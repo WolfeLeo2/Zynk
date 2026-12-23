@@ -11,10 +11,14 @@ class StockAvailabilityLabel extends ConsumerWidget {
   final String productId;
   final String? branchId;
 
+  /// What this invoice gives back when it is saved.
+  final num returning;
+
   const StockAvailabilityLabel({
     super.key,
     required this.productId,
     required this.branchId,
+    this.returning = 0,
   });
 
   @override
@@ -29,7 +33,7 @@ class StockAvailabilityLabel extends ConsumerWidget {
     // No stock row → not stock-tracked (service). Show nothing.
     if (stock == null) return const SizedBox.shrink();
 
-    final qty = stock.quantity;
+    final qty = stock.quantity + returning;
     final color = qty <= 0
         ? cs.error
         : (isLow(qty, stock.reorderLevel) ? Colors.orange : cs.primary);
