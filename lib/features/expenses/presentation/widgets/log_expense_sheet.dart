@@ -78,7 +78,7 @@ class _LogExpenseSheetState extends ConsumerState<LogExpenseSheet> {
             // Amount Field
             TextFormField(
               controller: _amountController,
-              keyboardType: TextInputType.number,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
               inputFormatters: [CurrencyInputFormatter()],
               style: theme.textTheme.headlineMedium?.copyWith(
                 color: cs.primary,

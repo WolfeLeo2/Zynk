@@ -76,6 +76,17 @@ class FakeSalesService extends Fake implements SalesService {
     String? reason,
   }) async => _did('void $reason');
 
+  @override
+  Future<void> recordPayment({
+    required String saleId,
+    required String tenantId,
+    required double amount,
+    required String paymentMethod,
+    String? referenceNumber,
+    String? notes,
+    bool allowOverpayment = false,
+  }) async => _did('pay $amount');
+
   Map<String, dynamic> _did(String what) {
     done.add(what);
     return {};

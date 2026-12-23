@@ -82,7 +82,7 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
         _autoGenerateSku = p.sku == null || p.sku!.isEmpty;
         _barcodeController.text = p.barcode ?? '';
       }
-      _priceController.text = p.basePrice.toString();
+      _priceController.text = p.basePrice?.toString() ?? '';
       if (p.costPrice != null) {
         _costPriceController.text = p.costPrice.toString();
       }
@@ -108,6 +108,13 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
       if (p.width != null) _widthController.text = p.width.toString();
       if (p.height != null) _heightController.text = p.height.toString();
     }
+    // Groups can load after the form opens.
+    ref.listenManual(allItemGroupsProvider, (_, groups) {
+      if (!groups.hasValue) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(_updateInheritedGroupSettings);
+      });
+    }, fireImmediately: true);
   }
 
   @override
@@ -159,8 +166,8 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
     );
 
     if (group != null) {
-      if (!_overridePricingUnit && group.defaultPricingUnit != null) {
-        _pricingUnit = group.defaultPricingUnit!;
+      if (!_overridePricingUnit) {
+        _pricingUnit = group.defaultPricingUnit ?? 'piece';
       }
       if (!_overrideCoverage && group.defaultCoveragePerBox != null) {
         _coverageController.text = group.defaultCoveragePerBox!.toString();
@@ -233,7 +240,10 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
             categoryId: _selectedCategoryId,
             itemGroupId: _selectedItemGroupId,
             uomId: _selectedUomId,
-            pricingUnit: _pricingUnit,
+            // Null follows the group.
+            pricingUnit: _overridePricingUnit || _selectedItemGroupId == null
+                ? _pricingUnit
+                : null,
             coveragePerBox: coverage,
             price: price,
             costPrice: costPrice,
@@ -1046,7 +1056,9 @@ class _AddProductScreenState extends ConsumerState<AddProductScreen> {
                   : 'Coverage area per box',
             ),
             validator: (val) {
-              if (_pricingUnit == 'sqm' && (val == null || val.isEmpty)) {
+              if (_pricingUnit == 'sqm' &&
+                  (_overrideCoverage || _selectedItemGroupId == null) &&
+                  (val == null || val.isEmpty)) {
                 return 'Required for sqm pricing';
               }
               return null;
