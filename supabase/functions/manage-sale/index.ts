@@ -829,6 +829,17 @@ Deno.serve(async (req: Request) => {
                     throw new Error("Cannot delete an invoice with recorded payments. Remove the payments first.");
                 }
 
+                // The database refuses to delete these, so refuse before anything moves.
+                const { data: notes, error: notesError } = await supabase
+                    .from("credit_notes")
+                    .select("id")
+                    .or(`original_sale_id.eq.${sale.id},applied_to_sale_id.eq.${sale.id}`)
+                    .limit(1);
+                if (notesError) throw new Error(notesError.message);
+                if (notes.length) {
+                    throw new Error("This invoice has a credit note, so it can't be deleted.");
+                }
+
                 if (sale.fulfillment_status === "fulfilled") {
                     for (const item of sale.sale_items || []) {
                         const quantity = Number(item.quantity || 0);
