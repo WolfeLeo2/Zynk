@@ -1922,10 +1922,7 @@ class PowerSyncRepository {
     required DateTime startDate,
     required DateTime endDate,
   }) {
-    final startTs =
-        '${startDate.toUtc().toIso8601String().substring(0, 10)}T00:00:00';
-    final endTs =
-        '${endDate.toUtc().toIso8601String().substring(0, 10)}T23:59:59';
+    final (startTs, endTs) = wholeDays(startDate, endDate);
 
     if (branchId != null && branchId != 'all') {
       return _db
@@ -1935,16 +1932,16 @@ class PowerSyncRepository {
               SELECT *
               FROM sales
               WHERE tenant_id = ?
-                AND created_at >= ?
-                AND created_at <= ?
+                AND julianday(created_at) >= julianday(?)
+                AND julianday(created_at) < julianday(?)
                 AND branch_id = ?
             ),
             payments_scope AS (
               SELECT *
               FROM sale_payments
               WHERE tenant_id = ?
-                AND created_at >= ?
-                AND created_at <= ?
+                AND julianday(created_at) >= julianday(?)
+                AND julianday(created_at) < julianday(?)
                 AND branch_id = ?
             ),
             stock_scope AS (
@@ -2009,15 +2006,15 @@ class PowerSyncRepository {
             SELECT *
             FROM sales
             WHERE tenant_id = ?
-              AND created_at >= ?
-              AND created_at <= ?
+              AND julianday(created_at) >= julianday(?)
+              AND julianday(created_at) < julianday(?)
           ),
           payments_scope AS (
             SELECT *
             FROM sale_payments
             WHERE tenant_id = ?
-              AND created_at >= ?
-              AND created_at <= ?
+              AND julianday(created_at) >= julianday(?)
+              AND julianday(created_at) < julianday(?)
           ),
           stock_scope AS (
             SELECT st.quantity, st.reorder_level, p.cost_price, p.is_service
@@ -2077,10 +2074,7 @@ class PowerSyncRepository {
     required DateTime startDate,
     required DateTime endDate,
   }) {
-    final startTs =
-        '${startDate.toUtc().toIso8601String().substring(0, 10)}T00:00:00';
-    final endTs =
-        '${endDate.toUtc().toIso8601String().substring(0, 10)}T23:59:59';
+    final (startTs, endTs) = wholeDays(startDate, endDate);
 
     if (branchId != null && branchId != 'all') {
       return _db
@@ -2092,8 +2086,8 @@ class PowerSyncRepository {
               COALESCE(SUM(amount), 0) AS total
             FROM sale_payments
             WHERE tenant_id = ?
-              AND created_at >= ?
-              AND created_at <= ?
+              AND julianday(created_at) >= julianday(?)
+              AND julianday(created_at) < julianday(?)
               AND branch_id = ?
             GROUP BY COALESCE(NULLIF(payment_method, ''), 'unknown')
             ORDER BY total DESC
@@ -2112,8 +2106,8 @@ class PowerSyncRepository {
             COALESCE(SUM(amount), 0) AS total
           FROM sale_payments
           WHERE tenant_id = ?
-            AND created_at >= ?
-            AND created_at <= ?
+            AND julianday(created_at) >= julianday(?)
+            AND julianday(created_at) < julianday(?)
           GROUP BY COALESCE(NULLIF(payment_method, ''), 'unknown')
           ORDER BY total DESC
           ''',
@@ -2130,10 +2124,7 @@ class PowerSyncRepository {
     required DateTime endDate,
     int limit = 8,
   }) {
-    final startTs =
-        '${startDate.toUtc().toIso8601String().substring(0, 10)}T00:00:00';
-    final endTs =
-        '${endDate.toUtc().toIso8601String().substring(0, 10)}T23:59:59';
+    final (startTs, endTs) = wholeDays(startDate, endDate);
 
     final params = <dynamic>[tenantId, startTs, endTs];
     var branchFilter = '';
@@ -2156,8 +2147,8 @@ class PowerSyncRepository {
           JOIN products p ON si.product_id = p.id
           JOIN sales s ON si.sale_id = s.id
           WHERE s.tenant_id = ?
-            AND s.created_at >= ?
-            AND s.created_at <= ?
+            AND julianday(s.created_at) >= julianday(?)
+            AND julianday(s.created_at) < julianday(?)
             AND s.status = 'approved'
             AND s.fulfillment_status = 'fulfilled'$branchFilter
           GROUP BY p.id, p.name, p.image_url, p.base_price
@@ -2174,10 +2165,7 @@ class PowerSyncRepository {
     required DateTime startDate,
     required DateTime endDate,
   }) {
-    final startTs =
-        '${startDate.toUtc().toIso8601String().substring(0, 10)}T00:00:00';
-    final endTs =
-        '${endDate.toUtc().toIso8601String().substring(0, 10)}T23:59:59';
+    final (startTs, endTs) = wholeDays(startDate, endDate);
 
     if (branchId != null && branchId != 'all') {
       return _db
@@ -2186,8 +2174,8 @@ class PowerSyncRepository {
             SELECT status, COUNT(*) AS count
             FROM sales
             WHERE tenant_id = ?
-              AND created_at >= ?
-              AND created_at <= ?
+              AND julianday(created_at) >= julianday(?)
+              AND julianday(created_at) < julianday(?)
               AND branch_id = ?
             GROUP BY status
             ORDER BY count DESC
@@ -2203,8 +2191,8 @@ class PowerSyncRepository {
           SELECT status, COUNT(*) AS count
           FROM sales
           WHERE tenant_id = ?
-            AND created_at >= ?
-            AND created_at <= ?
+            AND julianday(created_at) >= julianday(?)
+            AND julianday(created_at) < julianday(?)
           GROUP BY status
           ORDER BY count DESC
           ''',
@@ -2449,12 +2437,12 @@ class PowerSyncRepository {
       params.add(branchId);
     }
     if (startDate != null) {
-      sql += ' AND created_at >= ?';
-      params.add(startDate.toIso8601String());
+      sql += ' AND julianday(created_at) >= julianday(?)';
+      params.add(wholeDays(startDate, startDate).$1);
     }
     if (endDate != null) {
-      sql += ' AND created_at <= ?';
-      params.add(endDate.toIso8601String());
+      sql += ' AND julianday(created_at) < julianday(?)';
+      params.add(wholeDays(endDate, endDate).$2);
     }
     sql += ' ORDER BY created_at DESC';
 
@@ -2479,16 +2467,16 @@ class PowerSyncRepository {
     List<Object?> paramsSales = [tenantId];
 
     if (startDate != null) {
-      dateFilterComm += ' AND created_at >= ?';
-      dateFilterSales += ' AND created_at >= ?';
-      paramsComm.add(startDate.toIso8601String());
-      paramsSales.add(startDate.toIso8601String());
+      dateFilterComm += ' AND julianday(created_at) >= julianday(?)';
+      dateFilterSales += ' AND julianday(created_at) >= julianday(?)';
+      paramsComm.add(wholeDays(startDate, startDate).$1);
+      paramsSales.add(wholeDays(startDate, startDate).$1);
     }
     if (endDate != null) {
-      dateFilterComm += ' AND created_at <= ?';
-      dateFilterSales += ' AND created_at <= ?';
-      paramsComm.add(endDate.toIso8601String());
-      paramsSales.add(endDate.toIso8601String());
+      dateFilterComm += ' AND julianday(created_at) < julianday(?)';
+      dateFilterSales += ' AND julianday(created_at) < julianday(?)';
+      paramsComm.add(wholeDays(endDate, endDate).$2);
+      paramsSales.add(wholeDays(endDate, endDate).$2);
     }
 
     if (branchId != null && branchId != 'all') {

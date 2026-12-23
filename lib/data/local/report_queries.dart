@@ -1,5 +1,13 @@
 import 'package:zynk/data/local/invoice_queries.dart' show SqlQuery;
 
+/// From the first moment of [first]'s day to the first moment after [last]'s,
+/// in UTC. Compare with `>=` and `<`, inside `julianday()`, because the server
+/// writes times in another format.
+(String, String) wholeDays(DateTime first, DateTime last) => (
+  DateTime(first.year, first.month, first.day).toUtc().toIso8601String(),
+  DateTime(last.year, last.month, last.day + 1).toUtc().toIso8601String(),
+);
+
 /// The sales both charts count, from the start of [startDate] to the end of
 /// [endDate], in the shop's own days. `day` is the day in the shop.
 SqlQuery _countedSales({
