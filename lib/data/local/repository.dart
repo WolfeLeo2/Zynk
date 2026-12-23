@@ -10,6 +10,7 @@ import 'package:zynk/core/models/sales_models.dart';
 import 'package:zynk/core/models/customer_model.dart';
 import 'package:zynk/core/models/staff_model.dart';
 import 'package:zynk/data/local/dashboard_queries.dart';
+import 'package:zynk/data/local/report_queries.dart';
 import 'package:zynk/features/dashboard/domain/day_money.dart';
 
 class PowerSyncRepository {
@@ -2243,200 +2244,38 @@ class PowerSyncRepository {
         .map((results) => results.map((row) => Profile.fromMap(row)).toList());
   }
 
-  /// Watch daily sales aggregated data for charts (last [days] days)
-  Stream<List<Map<String, dynamic>>> watchDailySalesData({
-    String? branchId,
-    int days = 7,
-  }) {
-    final startDate = DateTime.now()
-        .toUtc()
-        .subtract(Duration(days: days - 1))
-        .toIso8601String()
-        .substring(0, 10);
-
-    var branchFilter = '';
-    final params = <dynamic>['${startDate}T00:00:00'];
-
-    if (branchId != null && branchId != 'all') {
-      branchFilter = ' AND branch_id = ?';
-      params.add(branchId);
-    }
-
-    return _db
-        .watch('''SELECT substr(created_at, 1, 10) as day,
-                    COALESCE(SUM(grand_total), 0)  as revenue,
-                    COUNT(*)                        as order_count
-             FROM sales
-             WHERE status NOT IN ('draft', 'voided', 'rejected', 'pending_approval')
-               AND created_at >= ?$branchFilter
-             GROUP BY substr(created_at, 1, 10)
-             ORDER BY day ASC''', parameters: params)
-        .map((rows) => rows.toList());
-  }
-
-  /// Snapshot-aware daily chart data.
-  /// Uses server-generated daily snapshots and fills any missing days from
-  /// transactional sales aggregation.
-  Stream<List<Map<String, dynamic>>> watchDailySalesDataSmart({
+  /// `day`, `revenue` and `order_count` for each local day with sales.
+  Stream<List<Map<String, dynamic>>> watchDailySales({
     required String tenantId,
     String? branchId,
     required DateTime startDate,
     required DateTime endDate,
   }) {
-    final startTsString =
-        '${startDate.toUtc().toIso8601String().substring(0, 10)}T00:00:00';
-    final endTsString =
-        '${endDate.toUtc().toIso8601String().substring(0, 10)}T23:59:59';
-    final startDay = startDate.toUtc().toIso8601String().substring(0, 10);
-    final endDay = endDate.toUtc().toIso8601String().substring(0, 10);
-
-    if (branchId != null && branchId != 'all') {
-      return _db
-          .watch(
-            '''
-            WITH snapshot_data AS (
-              SELECT
-                snapshot_date AS day,
-                COALESCE(SUM(gross_sales), 0) AS revenue,
-                COALESCE(SUM(orders_count), 0) AS order_count
-              FROM daily_kpi_snapshots
-              WHERE tenant_id = ?
-                AND snapshot_date >= ?
-                AND snapshot_date <= ?
-                AND branch_id = ?
-              GROUP BY snapshot_date
-            ),
-            raw_range AS (
-              SELECT
-                substr(created_at, 1, 10) AS day,
-                COALESCE(SUM(grand_total), 0) AS revenue,
-                COUNT(*) AS order_count
-              FROM sales
-              WHERE tenant_id = ?
-                AND status NOT IN ('draft', 'voided', 'rejected', 'pending_approval')
-                AND created_at >= ?
-                AND created_at <= ?
-                AND branch_id = ?
-              GROUP BY substr(created_at, 1, 10)
-            )
-            SELECT day, revenue, order_count
-            FROM snapshot_data
-            UNION ALL
-            SELECT r.day, r.revenue, r.order_count
-            FROM raw_range r
-            WHERE NOT EXISTS (SELECT 1 FROM snapshot_data s WHERE s.day = r.day)
-            ORDER BY day ASC
-            ''',
-            parameters: [
-              tenantId,
-              startDay,
-              endDay,
-              branchId,
-              tenantId,
-              startTsString,
-              endTsString,
-              branchId,
-            ],
-          )
-          .map((rows) => rows.toList());
-    }
-
-    return _db
-        .watch(
-          '''
-          WITH snapshot_data AS (
-            SELECT
-              snapshot_date AS day,
-              COALESCE(SUM(gross_sales), 0) AS revenue,
-              COALESCE(SUM(orders_count), 0) AS order_count
-            FROM daily_kpi_snapshots
-            WHERE tenant_id = ?
-              AND snapshot_date >= ?
-              AND snapshot_date <= ?
-            GROUP BY snapshot_date
-          ),
-          raw_range AS (
-            SELECT
-              substr(created_at, 1, 10) AS day,
-              COALESCE(SUM(grand_total), 0) AS revenue,
-              COUNT(*) AS order_count
-            FROM sales
-            WHERE tenant_id = ?
-              AND status NOT IN ('draft', 'voided', 'rejected', 'pending_approval')
-              AND created_at >= ?
-              AND created_at <= ?
-            GROUP BY substr(created_at, 1, 10)
-          )
-          SELECT day, revenue, order_count
-          FROM snapshot_data
-          UNION ALL
-          SELECT r.day, r.revenue, r.order_count
-          FROM raw_range r
-          WHERE NOT EXISTS (SELECT 1 FROM snapshot_data s WHERE s.day = r.day)
-          ORDER BY day ASC
-          ''',
-          parameters: [
-            tenantId,
-            startDay,
-            endDay,
-            tenantId,
-            startTsString,
-            endTsString,
-          ],
-        )
-        .map((rows) => rows.toList());
+    final q = dailySalesQuery(
+      tenantId: tenantId,
+      branchId: branchId,
+      startDate: startDate,
+      endDate: endDate,
+      utcOffset: DateTime.now().timeZoneOffset,
+    );
+    return _db.watch(q.sql, parameters: q.args).map((rows) => rows.toList());
   }
 
-  /// Watches the weekly profit based on the historically recorded `cost_price` in `sale_items`.
+  /// Profit by week, from the `cost_price` recorded on each `sale_items` row.
   Stream<List<Map<String, dynamic>>> watchWeeklyProfit({
     required String tenantId,
     String? branchId,
     required DateTime startDate,
     required DateTime endDate,
   }) {
-    final startTs =
-        '${startDate.toUtc().toIso8601String().substring(0, 10)}T00:00:00';
-    final endTs =
-        '${endDate.toUtc().toIso8601String().substring(0, 10)}T23:59:59';
-
-    String sql = '''
-      WITH invoice_profit AS (
-        SELECT 
-          s.id,
-          s.created_at,
-          COALESCE(s.discount_amount, 0) as discount_amount,
-          SUM(si.total) as items_revenue,
-          SUM(si.cost_price * si.quantity) as items_cost
-        FROM sales s
-        JOIN sale_items si ON s.id = si.sale_id
-        WHERE s.tenant_id = ?
-          AND s.created_at >= ?
-          AND s.created_at <= ?
-          AND s.status NOT IN ('draft', 'voided', 'rejected', 'pending_approval')
-    ''';
-
-    final params = <dynamic>[tenantId, startTs, endTs];
-
-    if (branchId != null && branchId != 'all') {
-      sql += ' AND s.branch_id = ?';
-      params.add(branchId);
-    }
-
-    sql += '''
-        GROUP BY s.id, s.created_at, s.discount_amount
-      )
-      SELECT 
-        strftime('%Y-%W', created_at) as week,
-        MIN(created_at) as week_start,
-        SUM(items_revenue - discount_amount - items_cost) as profit,
-        SUM(items_revenue - discount_amount) as revenue,
-        COUNT(id) as invoice_count
-      FROM invoice_profit
-      GROUP BY strftime('%Y-%W', created_at)
-      ORDER BY week DESC
-    ''';
-
-    return _db.watch(sql, parameters: params).map((rows) => rows.toList());
+    final q = weeklyProfitQuery(
+      tenantId: tenantId,
+      branchId: branchId,
+      startDate: startDate,
+      endDate: endDate,
+      utcOffset: DateTime.now().timeZoneOffset,
+    );
+    return _db.watch(q.sql, parameters: q.args).map((rows) => rows.toList());
   }
 
   Stream<SyncStatus> get syncStatus => _db.statusStream;

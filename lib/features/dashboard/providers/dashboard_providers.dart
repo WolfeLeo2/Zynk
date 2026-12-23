@@ -336,10 +336,8 @@ final dailySalesChartProvider = StreamProvider<List<Map<String, dynamic>>>((
   final startDate = now.subtract(Duration(days: days - 1));
   final endDate = now;
 
-  if (tenantId == null) {
-    return repo.watchDailySalesData(branchId: branchId, days: days);
-  }
-  return repo.watchDailySalesDataSmart(
+  if (tenantId == null) return const Stream.empty();
+  return repo.watchDailySales(
     tenantId: tenantId,
     branchId: branchId,
     startDate: startDate,

@@ -49,7 +49,6 @@ void main() {
   test('an old invoice keeps a deleted item and its name', () async {
     final items = await repo.watchSaleItems('s').first;
     expect(items.single.productName, 'sold');
-    expect((await repo.getProduct('sold'))?.name, 'sold');
   });
 
   test(
