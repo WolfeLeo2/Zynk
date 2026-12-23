@@ -188,6 +188,9 @@ class _ProductsScreenState extends ConsumerState<ProductsScreen> {
         spaceBetweenChildren: 4,
         tooltip: 'Add Item',
         heroTag: 'add-item-speed-dial',
+        // The page it opens hides this one at once, which stops the menu halfway
+        // through closing and leaves its layer over the new page.
+        animationDuration: Duration.zero,
         elevation: 3.0, // Standard M3 FAB elevation
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16), // Standard M3 FAB shape
