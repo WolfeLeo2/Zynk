@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -136,6 +137,13 @@ class _MyAppState extends ConsumerState<MyApp> {
       darkTheme: AppTheme.darkTheme,
       themeMode: themeMode,
       routerConfig: router,
+      // Android asks once who answers Back. When a sheet closes, the outer
+      // navigator says nobody, though a page or the cart inside a tab still
+      // can. So always answer. With nothing to go back to, the app is left.
+      onNavigationNotification: (_) {
+        SystemNavigator.setFrameworkHandlesBack(true);
+        return true;
+      },
       builder: (context, child) => RefusedChangeNotice(
         child: InactivityDetector(child: child ?? const SizedBox.shrink()),
       ),
