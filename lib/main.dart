@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'core/theme/app_theme.dart';
+import 'core/theme/package_theme.dart';
 import 'core/config/supabase_config.dart';
 import 'core/config/powersync.dart'; // PowerSync config
 import 'core/providers/app_providers.dart';
@@ -144,8 +145,10 @@ class _MyAppState extends ConsumerState<MyApp> {
         SystemNavigator.setFrameworkHandlesBack(true);
         return true;
       },
-      builder: (context, child) => RefusedChangeNotice(
-        child: InactivityDetector(child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => PackageTheme(
+        child: RefusedChangeNotice(
+          child: InactivityDetector(child: child ?? const SizedBox.shrink()),
+        ),
       ),
     );
   }
