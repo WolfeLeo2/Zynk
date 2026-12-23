@@ -1,11 +1,12 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:shimmer/shimmer.dart';
+import 'package:zynk/core/utils/quantity.dart';
 import 'package:zynk/core/models/schema_models.dart';
 import 'package:zynk/core/providers/app_providers.dart';
 import 'package:zynk/core/widgets/app_drawer.dart';
@@ -122,15 +123,9 @@ List<Map<String, dynamic>> _applyFilters(
 ) {
   var result = rows.where((r) {
     final available = (r['available'] as num?)?.toInt() ?? 0;
-    final reorderLevel = (r['reorder_level'] as num?)?.toInt();
 
     if (filters.inStockOnly && available <= 0) return false;
-    if (filters.lowStockOnly &&
-        !(reorderLevel != null &&
-            reorderLevel > 0 &&
-            available <= reorderLevel)) {
-      return false;
-    }
+    if (filters.lowStockOnly && !_isLowStock(r)) return false;
     if (filters.itemGroupId != null &&
         r['item_group_id'] != filters.itemGroupId) {
       return false;
@@ -162,12 +157,10 @@ List<Map<String, dynamic>> _applyFilters(
   return result;
 }
 
-/// True when a row is at/under its reorder level (and a reorder level is set).
-bool _isLowStock(Map<String, dynamic> row) {
-  final available = (row['available'] as num?)?.toInt() ?? 0;
-  final reorderLevel = (row['reorder_level'] as num?)?.toInt();
-  return reorderLevel != null && reorderLevel > 0 && available <= reorderLevel;
-}
+bool _isLowStock(Map<String, dynamic> row) => isLow(
+  row['available'] as num? ?? 0,
+  (row['reorder_level'] as num?)?.toInt(),
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Screen
@@ -608,7 +601,7 @@ class _StockDataTable extends StatelessWidget {
             ],
             rows: rows.map((r) {
               final available = (r['available'] as num?)?.toInt() ?? 0;
-              final isLow = _isLowStock(r) || available <= 0;
+              final low = _isLowStock(r);
               return DataRow(
                 cells: [
                   DataCell(
@@ -636,10 +629,10 @@ class _StockDataTable extends StatelessWidget {
                     Text(
                       '$available',
                       style: textTheme.bodyMedium?.copyWith(
-                        color: isLow
+                        color: low
                             ? colorScheme.error
                             : colorScheme.onSurface,
-                        fontWeight: isLow ? FontWeight.bold : FontWeight.normal,
+                        fontWeight: low ? FontWeight.bold : FontWeight.normal,
                       ),
                     ),
                   ),

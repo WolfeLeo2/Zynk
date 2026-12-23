@@ -22,6 +22,7 @@ class AddProductController extends _$AddProductController {
 
   Future<void> saveProduct({
     String? id, // For update mode
+    Product? existing, // The item being edited or copied
     required List<String> targetBranchIds,
     required String name,
     String? existingImageUrl, // For update mode
@@ -86,7 +87,7 @@ class AddProductController extends _$AddProductController {
           name: name,
           sku: sku.isNotEmpty ? sku : null,
           barcode: barcode.isNotEmpty ? barcode : null,
-          description: null,
+          description: existing?.description,
           imageUrl: imageUrl,
           basePrice: price,
           costPrice: costPrice,
@@ -96,11 +97,11 @@ class AddProductController extends _$AddProductController {
           height: height,
           pricingUnit: pricingUnit,
           coveragePerBox: coveragePerBox,
-          taxCategory: 'standard',
-          isService: false,
-          commissionType: commissionType,
-          commissionValue: commissionValue,
-          parentId: parentId,
+          taxCategory: existing?.taxCategory ?? 'standard',
+          isService: existing?.isService ?? false,
+          commissionType: commissionType ?? existing?.commissionType,
+          commissionValue: commissionValue ?? existing?.commissionValue,
+          parentId: parentId ?? existing?.parentId,
           createdAt: DateTime.now(), // Will be ignored by DB
           updatedAt: DateTime.now(),
         );
@@ -110,9 +111,9 @@ class AddProductController extends _$AddProductController {
         // recreating one that already exists under the same name (the usual
         // cause: a staffer couldn't find an existing product in a branch's
         // filtered view and used Add Product instead of the existing entry).
-        final existing = await repository.watchProducts().first;
+        final products = await repository.watchProducts().first;
         final normalizedName = name.trim().toLowerCase();
-        final duplicate = existing
+        final duplicate = products
             .where((p) => p.name.trim().toLowerCase() == normalizedName)
             .firstOrNull;
         if (duplicate != null) {
@@ -132,7 +133,7 @@ class AddProductController extends _$AddProductController {
           name: name,
           sku: sku.isNotEmpty ? sku : null,
           barcode: barcode.isNotEmpty ? barcode : null,
-          description: null,
+          description: existing?.description,
           imageUrl: imageUrl,
           basePrice: price,
           costPrice: costPrice, // Added
@@ -142,10 +143,10 @@ class AddProductController extends _$AddProductController {
           height: height,
           pricingUnit: pricingUnit,
           coveragePerBox: coveragePerBox,
-          taxCategory: 'standard', // Default
-          isService: false, // Default
-          commissionType: commissionType,
-          commissionValue: commissionValue,
+          taxCategory: existing?.taxCategory ?? 'standard',
+          isService: existing?.isService ?? false,
+          commissionType: commissionType ?? existing?.commissionType,
+          commissionValue: commissionValue ?? existing?.commissionValue,
           parentId: parentId,
           createdAt: DateTime.now(),
           updatedAt: DateTime.now(),

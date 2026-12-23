@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:zynk/core/utils/quantity.dart';
@@ -30,10 +30,9 @@ class StockAvailabilityLabel extends ConsumerWidget {
     if (stock == null) return const SizedBox.shrink();
 
     final qty = stock.quantity;
-    final reorder = stock.reorderLevel ?? 0;
     final color = qty <= 0
         ? cs.error
-        : (qty <= reorder ? Colors.orange : cs.primary);
+        : (isLow(qty, stock.reorderLevel) ? Colors.orange : cs.primary);
     final label = qty <= 0 ? 'Out of stock' : 'In stock: ${formatQty(qty)}';
 
     return Padding(

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -34,7 +34,7 @@ class DesktopMetricsGrid extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final revenueAsync = ref.watch(todaysRevenueProvider);
     final expensesAsync = ref.watch(todaysExpensesProvider);
-    final ordersAsync = ref.watch(todaysOrderCountProvider);
+    final ordersAsync = ref.watch(salesTodayCountProvider);
     final inventoryValueAsync = ref.watch(totalInventoryValueProvider);
     final pendingAsync = ref.watch(pendingApprovalsCountProvider);
     final lowStockAsync = ref.watch(lowStockCountProvider);
@@ -212,7 +212,7 @@ class MobileMetricsGrid extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final revenueAsync = ref.watch(todaysRevenueProvider);
     final expensesAsync = ref.watch(todaysExpensesProvider);
-    final ordersAsync = ref.watch(todaysOrderCountProvider);
+    final ordersAsync = ref.watch(salesTodayCountProvider);
     final inventoryValueAsync = ref.watch(totalInventoryValueProvider);
     final pendingAsync = ref.watch(pendingApprovalsCountProvider);
     final lowStockAsync = ref.watch(lowStockCountProvider);

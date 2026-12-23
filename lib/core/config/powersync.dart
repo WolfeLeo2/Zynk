@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
@@ -165,6 +167,7 @@ final schema = Schema([
     Column.text('parent_id'),
     Column.text('created_at'),
     Column.text('updated_at'),
+    Column.text('deleted_at'), // Hidden, but still on past invoices.
   ]),
 
   // Product-Branch availability mapping (shared catalog visibility)
@@ -393,6 +396,14 @@ final schema = Schema([
 // 2. Global Database Instance
 late final PowerSyncDatabase db;
 
+final _refused = StreamController<int>.broadcast();
+
+/// How many changes the server refused for good, each time it happens.
+Stream<int> get refusedChanges => _refused.stream;
+
+@visibleForTesting
+void reportRefused(int count) => _refused.add(count);
+
 // 3. Supabase Connector
 class SupabaseConnector extends PowerSyncBackendConnector {
   final SupabaseClient supabase;
@@ -475,97 +486,110 @@ class SupabaseConnector extends PowerSyncBackendConnector {
     final transaction = await database.getNextCrudTransaction();
     if (transaction == null) return;
 
-    try {
-      for (var op in transaction.crud) {
-        final table = op.table;
-        final id = op.id;
-        final data = op.opData;
+    // Without a session the server refuses everything, whoever made the change.
+    if (supabase.auth.currentSession == null) {
+      throw const AuthException('Not signed in');
+    }
 
-        if (_serverAuthoritativeTables.contains(table)) {
-          _log.w(
-            'Skipping direct upload for server-authoritative table "$table" (id=$id). Use Edge Functions for this write path.',
+    var refused = 0;
+    for (final op in transaction.crud) {
+      try {
+        await _send(op);
+      } on PostgrestException catch (e) {
+        if (!_isFinal(e) || supabase.auth.currentSession == null) rethrow;
+        refused++;
+        _log.e('Dropped ${op.op.name} on ${op.table} (id=${op.id}): $e');
+      }
+      // Anything else, such as no connection, is thrown and tried again later.
+    }
+    await transaction.complete();
+    if (refused > 0) _refused.add(refused);
+  }
+
+  /// Bad data (22), a broken rule (23) or no permission. Trying again can't help.
+  static bool _isFinal(PostgrestException e) {
+    final code = e.code ?? '';
+    return code == '42501' || RegExp(r'^2[23][0-9A-Z]{3}$').hasMatch(code);
+  }
+
+  Future<void> _send(CrudEntry op) async {
+    final table = op.table;
+    final id = op.id;
+    final data = op.opData;
+
+    if (_serverAuthoritativeTables.contains(table)) {
+      _log.w(
+        'Skipping direct upload for server-authoritative table "$table" (id=$id). Use Edge Functions for this write path.',
+      );
+      return;
+    }
+
+    // Map PowerSync operations to Supabase (PostgREST)
+    if (op.op == UpdateType.put) {
+      // UPSERT (Insert or Update)
+      final payload = <String, dynamic>{...data ?? {}, 'id': id};
+
+      if (payload.containsKey('branch_id') && payload['branch_id'] == 'all') {
+        payload['branch_id'] = null;
+      }
+
+      if ((table == 'stock' || table == 'stock_adjustments') &&
+          _hasInvalidBranchId(payload)) {
+        _log.w(
+          'Skipping invalid $table upload with non-UUID branch_id: ${payload['branch_id']}',
+        );
+        return;
+      }
+
+      if (table == 'stock_adjustments') {
+        payload['adjustment_type'] = _normalizeAdjustmentType(
+          payload['adjustment_type'],
+          payload['quantity'],
+        );
+        payload['created_by'] = _normalizeCreatedBy(payload['created_by']);
+      }
+      if (table == 'product_branches') {
+        await supabase
+            .from(table)
+            .upsert(payload, onConflict: 'product_id,branch_id');
+      } else if (table == 'profile_branches') {
+        await supabase
+            .from(table)
+            .upsert(payload, onConflict: 'profile_id,branch_id');
+      } else {
+        await supabase.from(table).upsert(payload);
+      }
+    } else if (op.op == UpdateType.patch) {
+      // UPDATE
+      final payload = <String, dynamic>{...data!};
+
+      if (payload.containsKey('branch_id') && payload['branch_id'] == 'all') {
+        payload['branch_id'] = null;
+      }
+
+      if ((table == 'stock' || table == 'stock_adjustments') &&
+          _hasInvalidBranchId(payload)) {
+        _log.w(
+          'Skipping invalid $table patch with non-UUID branch_id: ${payload['branch_id']}',
+        );
+        return;
+      }
+
+      if (table == 'stock_adjustments') {
+        if (payload.containsKey('adjustment_type')) {
+          payload['adjustment_type'] = _normalizeAdjustmentType(
+            payload['adjustment_type'],
+            payload['quantity'],
           );
-          continue;
         }
-
-        // Map PowerSync operations to Supabase (PostgREST)
-        if (op.op == UpdateType.put) {
-          // UPSERT (Insert or Update)
-          final payload = <String, dynamic>{...data ?? {}, 'id': id};
-
-          if (payload.containsKey('branch_id') &&
-              payload['branch_id'] == 'all') {
-            payload['branch_id'] = null;
-          }
-
-          if ((table == 'stock' || table == 'stock_adjustments') &&
-              _hasInvalidBranchId(payload)) {
-            _log.w(
-              'Skipping invalid $table upload with non-UUID branch_id: ${payload['branch_id']}',
-            );
-            continue;
-          }
-
-          if (table == 'stock_adjustments') {
-            payload['adjustment_type'] = _normalizeAdjustmentType(
-              payload['adjustment_type'],
-              payload['quantity'],
-            );
-            payload['created_by'] = _normalizeCreatedBy(payload['created_by']);
-          }
-          if (table == 'product_branches') {
-            await supabase
-                .from(table)
-                .upsert(payload, onConflict: 'product_id,branch_id');
-          } else if (table == 'profile_branches') {
-            await supabase
-                .from(table)
-                .upsert(payload, onConflict: 'profile_id,branch_id');
-          } else {
-            await supabase.from(table).upsert(payload);
-          }
-        } else if (op.op == UpdateType.patch) {
-          // UPDATE
-          final payload = <String, dynamic>{...data!};
-
-          if (payload.containsKey('branch_id') &&
-              payload['branch_id'] == 'all') {
-            payload['branch_id'] = null;
-          }
-
-          if ((table == 'stock' || table == 'stock_adjustments') &&
-              _hasInvalidBranchId(payload)) {
-            _log.w(
-              'Skipping invalid $table patch with non-UUID branch_id: ${payload['branch_id']}',
-            );
-            continue;
-          }
-
-          if (table == 'stock_adjustments') {
-            if (payload.containsKey('adjustment_type')) {
-              payload['adjustment_type'] = _normalizeAdjustmentType(
-                payload['adjustment_type'],
-                payload['quantity'],
-              );
-            }
-            if (payload.containsKey('created_by')) {
-              payload['created_by'] = _normalizeCreatedBy(
-                payload['created_by'],
-              );
-            }
-          }
-          await supabase.from(table).update(payload).eq('id', id);
-        } else if (op.op == UpdateType.delete) {
-          // DELETE
-          await supabase.from(table).delete().eq('id', id);
+        if (payload.containsKey('created_by')) {
+          payload['created_by'] = _normalizeCreatedBy(payload['created_by']);
         }
       }
-      // Mark transaction as complete
-      await transaction.complete();
-    } catch (e) {
-      // Revert/Retry later
-      _log.e('Upload Error: $e');
-      // For now, we don't complete the transaction so it retries
+      await supabase.from(table).update(payload).eq('id', id);
+    } else if (op.op == UpdateType.delete) {
+      // DELETE
+      await supabase.from(table).delete().eq('id', id);
     }
   }
 }

@@ -73,6 +73,8 @@ void main() {
       ],
     );
     addTearDown(c.dispose);
+    // Riverpod pauses a stream with no listeners, so `.future` never completes.
+    c.listen(currentUserProfileProvider, (_, _) {});
     await c.read(currentUserProfileProvider.future);
     return c.read(csvImportServiceProvider);
   }

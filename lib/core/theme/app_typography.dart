@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'app_tokens.dart';
 
@@ -11,13 +11,7 @@ class AppTypography {
       _buildTextTheme(AppTokens.textPrimaryLight);
 
   static TextTheme _buildTextTheme(Color baseColor) {
-    // We start with Outfit as the base for everything
-    final baseTheme = GoogleFonts.googleSansTextTheme().apply(
-      displayColor: baseColor,
-      bodyColor: baseColor,
-    );
-
-    return baseTheme.copyWith(
+    return TextTheme(
       // DISPLAY (Clash Display)
       displayLarge: _clashDisplay(
         //fontSize: 57,

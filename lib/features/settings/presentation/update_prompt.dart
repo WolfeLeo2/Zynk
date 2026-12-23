@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -58,7 +58,7 @@ class _UpdateSheet extends ConsumerWidget {
               child: SingleChildScrollView(
                 child: MarkdownBody(
                   data: info.notes!.trim(),
-                  styleSheet: MarkdownStyleSheet.fromTheme(theme).copyWith(
+                  styleSheet: MarkdownStyleSheet(
                     p: theme.textTheme.bodySmall,
                     listBullet: theme.textTheme.bodySmall,
                   ),

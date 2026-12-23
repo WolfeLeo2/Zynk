@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -131,13 +131,10 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
       taxAmount: 0,
       initialName: product.name,
       initialQty: 1,
-      // Per-box price for sqm items (per-sqm × coverage), else per piece.
-      initialPrice: () {
-        final base = ref
-            .read(productPricingServiceProvider)
-            .resolveSellingPrice(product, itemGroup);
-        return isSqmBased ? base * coverage : base;
-      }(),
+      // Per box for sqm items, else per piece.
+      initialPrice: ref
+          .read(productPricingServiceProvider)
+          .resolvePricePerBox(product, itemGroup),
       isSqmBased: isSqmBased,
       coveragePerBox: coverage,
     );
@@ -272,13 +269,9 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
         final newPhone = _customerPhoneCtrl.text.trim();
         if (newName != customer.name || newPhone != (customer.phone ?? '')) {
           await repo.updateCustomer(
-            Customer(
-              id: customer.id,
-              tenantId: customer.tenantId,
-              branchId: customer.branchId,
+            customer.withContact(
               name: newName.isEmpty ? customer.name : newName,
               phone: newPhone.isEmpty ? null : newPhone,
-              email: customer.email,
             ),
           );
         }
@@ -785,8 +778,14 @@ class _EditInvoiceScreenState extends ConsumerState<EditInvoiceScreen> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                   ),
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(
+                      RegExp(r'^\d*\.?\d{0,2}'),
+                    ),
+                  ],
                   validator: (v) {
                     final qty = double.tryParse(v ?? '');
                     if (qty == null || qty <= 0) return 'Invalid';
@@ -915,7 +914,7 @@ class _EditableSaleItem {
     // Quantity is whole boxes/pieces; price is per box (sqm) / per piece.
     // Stored unit_price is already per box, so no conversion on load.
     qtyCtr = TextEditingController(text: formatQtyInput(initialQty));
-    priceCtr = TextEditingController(text: initialPrice.toStringAsFixed(0));
+    priceCtr = TextEditingController(text: formatQtyInput(initialPrice));
   }
 
   double get _enteredPrice =>

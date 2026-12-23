@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lottie/lottie.dart';
@@ -39,6 +39,16 @@ class AppShell extends ConsumerWidget {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (context.mounted) showUpdatePrompt(context, info);
       });
+    });
+
+    // Dialogs live above the shell, so close them or they would show over the
+    // lock screen.
+    ref.listen(lockProvider, (_, locked) {
+      if (!locked) return;
+      Navigator.of(
+        context,
+        rootNavigator: true,
+      ).popUntil((route) => route.settings is Page);
     });
 
     // PIN lock gate — covers the whole app (incl. drawer). The device session

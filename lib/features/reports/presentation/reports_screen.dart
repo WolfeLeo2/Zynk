@@ -1,5 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:fl_chart/fl_chart.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -70,7 +72,7 @@ final reportsDailySalesProvider =
       final repo = ref.watch(repositoryProvider);
 
       if (tenantId == null) return Stream.value(<Map<String, dynamic>>[]);
-      return repo.watchDailySalesDataSmart(
+      return repo.watchDailySales(
         tenantId: tenantId,
         branchId: branchId,
         startDate: range.start,
@@ -567,6 +569,13 @@ class _WeeklyProfitCard extends ConsumerWidget {
             );
           }
 
+          final colorScheme = Theme.of(context).colorScheme;
+          final sold = rows.fold(0, (n, r) => n + _asInt(r['items_sold']));
+          final missing = rows.fold(
+            0,
+            (n, r) => n + _asInt(r['items_without_cost']),
+          );
+
           final spots = <BarChartGroupData>[];
           final labels = <String>[];
 
@@ -575,47 +584,54 @@ class _WeeklyProfitCard extends ConsumerWidget {
 
           for (var i = 0; i < reversedRows.length; i++) {
             final row = reversedRows[i];
-            final weekStr = (row['week'] as String?) ?? '';
             final profit = _asDouble(row['profit']);
-
-            final weekStartStr = row['week_start'] as String?;
-            if (weekStartStr != null) {
-              final dt = DateTime.tryParse(weekStartStr);
-              labels.add(dt == null ? weekStr : DateFormat('d MMM').format(dt));
-            } else {
-              labels.add(weekStr);
-            }
+            labels.add(
+              DateFormat(
+                'd MMM',
+              ).format(DateTime.parse(row['week_start'] as String)),
+            );
 
             spots.add(
               BarChartGroupData(
                 x: i,
                 barRods: [
                   BarChartRodData(
-                    toY: profit < 0 ? 0 : profit,
-                    color: Theme.of(context).colorScheme.tertiary,
+                    toY: profit,
+                    color: profit < 0
+                        ? colorScheme.error
+                        : colorScheme.tertiary,
                     width: 16,
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(4),
-                    ),
+                    borderRadius: profit < 0
+                        ? const BorderRadius.vertical(
+                            bottom: Radius.circular(4),
+                          )
+                        : const BorderRadius.vertical(top: Radius.circular(4)),
                   ),
                 ],
               ),
             );
           }
 
-          final maxY = spots.fold<double>(
-            0,
-            (m, g) => g.barRods.first.toY > m ? g.barRods.first.toY : m,
-          );
-          final safeMaxY = maxY <= 0 ? 100.0 : maxY * 1.2;
-          final colorScheme = Theme.of(context).colorScheme;
+          final profits = [for (final row in rows) _asDouble(row['profit'])];
+          final highest = profits.fold(0.0, math.max);
+          final lowest = profits.fold(0.0, math.min);
 
-          return SizedBox(
+          final chart = SizedBox(
             height: 220,
             child: BarChart(
               BarChartData(
-                minY: 0,
-                maxY: safeMaxY,
+                barGroups: spots,
+                minY: lowest * 1.2,
+                maxY: highest == 0 && lowest == 0 ? 100 : highest * 1.2,
+                extraLinesData: ExtraLinesData(
+                  horizontalLines: [
+                    HorizontalLine(
+                      y: 0,
+                      color: colorScheme.outline,
+                      strokeWidth: 1,
+                    ),
+                  ],
+                ),
                 gridData: FlGridData(
                   show: true,
                   drawVerticalLine: false,
@@ -664,7 +680,7 @@ class _WeeklyProfitCard extends ConsumerWidget {
                       getTitlesWidget: (value, meta) => SideTitleWidget(
                         meta: meta,
                         child: Text(
-                          value >= 1000
+                          value.abs() >= 1000
                               ? '${(value / 1000).toStringAsFixed(0)}K'
                               : value.toStringAsFixed(0),
                           style: TextStyle(
@@ -689,6 +705,18 @@ class _WeeklyProfitCard extends ConsumerWidget {
                 ),
               ),
             ),
+          );
+          if (missing == 0) return chart;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              chart,
+              const SizedBox(height: 12),
+              Text(
+                '$missing of $sold ${sold == 1 ? 'item' : 'items'} sold had '
+                'no buying price, so real profit is lower.',
+              ),
+            ],
           );
         },
       ),

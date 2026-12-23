@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -104,7 +104,7 @@ class _AddStaffScreenState extends ConsumerState<AddStaffScreen> {
     }
   }
 
-  /// Update existing staff profile locally (no email sent).
+  /// Update existing staff (no email sent).
   Future<void> _updateStaff() async {
     if (!_formKey.currentState!.validate()) return;
     if (_selectedBranchIds.isEmpty) {
@@ -116,37 +116,18 @@ class _AddStaffScreenState extends ConsumerState<AddStaffScreen> {
     try {
       final existing = widget.existingProfile!;
       final repo = ref.read(repositoryProvider);
-      await repo.updateStaffProfile(
+      final phone = _phoneController.text.trim();
+      final address = _addressController.text.trim();
+      await repo.updateStaff(
         profileId: existing.id,
         userId: existing.userId,
         tenantId: existing.tenantId,
-        displayName: _nameController.text.trim(),
-        role: _selectedRole.toShortString(),
-        permissions: Permission.toJsonList(_permissions),
-        primaryBranchId: _selectedBranchIds.first,
-        branchIds: _selectedBranchIds.toList(),
-        phone: _phoneController.text.trim().isEmpty
-            ? null
-            : _phoneController.text.trim(),
-        address: _addressController.text.trim().isEmpty
-            ? null
-            : _addressController.text.trim(),
-      );
-
-      // Sync with Supabase Auth metadata
-      await repo.updateStaffRemote(
-        userId: existing.userId,
         name: _nameController.text.trim(),
         role: _selectedRole.toShortString(),
-        primaryBranchId: _selectedBranchIds.first,
-        branchIds: _selectedBranchIds.toList(),
         permissions: _permissions.map((p) => p.value).toList(),
-        phone: _phoneController.text.trim().isEmpty
-            ? null
-            : _phoneController.text.trim(),
-        address: _addressController.text.trim().isEmpty
-            ? null
-            : _addressController.text.trim(),
+        branchIds: _selectedBranchIds.toList(),
+        phone: phone.isEmpty ? null : phone,
+        address: address.isEmpty ? null : address,
       );
 
       if (mounted) {

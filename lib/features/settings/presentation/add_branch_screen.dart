@@ -1,9 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import 'package:uuid/uuid.dart';
-import 'package:intl_phone_field/intl_phone_field.dart';
+import 'package:zynk/shared/widgets/phone_field.dart';
 import 'package:zynk/core/providers/app_providers.dart';
 import 'package:zynk/core/models/schema_models.dart';
 
@@ -192,10 +192,9 @@ class _AddBranchScreenState extends ConsumerState<AddBranchScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            IntlPhoneField(
+            PhoneField(
               decoration: InputDecoration(
                 hintText: 'e.g. 700 123 456',
-                prefixIcon: const PhosphorIcon(PhosphorIconsRegular.phone),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(16),
                   borderSide: BorderSide(color: colorScheme.outlineVariant),
@@ -207,10 +206,7 @@ class _AddBranchScreenState extends ConsumerState<AddBranchScreen> {
                 filled: true,
                 fillColor: colorScheme.surface,
               ),
-              initialCountryCode: 'KE',
-              onChanged: (phone) {
-                _phone = phone.completeNumber;
-              },
+              onChanged: (phone, _) => _phone = phone,
             ),
             const SizedBox(height: 48),
 

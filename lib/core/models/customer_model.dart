@@ -28,6 +28,20 @@ class Customer {
     this.updatedAt,
   });
 
+  /// The same customer with a new name and phone. Everything else stays.
+  Customer withContact({required String name, String? phone}) => Customer(
+    id: id,
+    tenantId: tenantId,
+    branchId: branchId,
+    name: name,
+    phone: phone,
+    email: email,
+    loyaltyPoints: loyaltyPoints,
+    creditLimit: creditLimit,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+  );
+
   factory Customer.fromMap(Map<String, dynamic> map) => _$CustomerFromJson(map);
 
   Map<String, dynamic> toMap() => _$CustomerToJson(this);

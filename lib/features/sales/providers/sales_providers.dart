@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:zynk/core/models/sales_models.dart';
@@ -210,14 +210,6 @@ final todaysOrderCountProvider = StreamProvider.autoDispose<int>((ref) {
   final repo = ref.watch(repositoryProvider);
   final branchId = ref.watch(currentBranchIdProvider);
   return repo.watchTodaysOrderCount(branchId: branchId);
-});
-
-// Removed average order value provider
-
-final lowStockCountProvider = StreamProvider.autoDispose<int>((ref) {
-  final repo = ref.watch(repositoryProvider);
-  final branchId = ref.watch(currentBranchIdProvider);
-  return repo.watchLowStockCount(branchId: branchId);
 });
 
 final topProductsProvider =

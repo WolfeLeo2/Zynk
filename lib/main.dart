@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -10,6 +11,7 @@ import 'core/providers/app_providers.dart';
 import 'core/routes.dart';
 import 'core/widgets/inactivity_detector.dart';
 import 'features/auth/providers/lock_provider.dart';
+import 'shared/widgets/refused_change_notice.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -94,7 +96,9 @@ class _StartupErrorApp extends StatelessWidget {
                   row('SUPABASE_URL', hasSupabaseUrl),
                   row('SUPABASE_ANON_KEY', hasSupabaseKey),
                   row('POWERSYNC_URL', hasPowerSyncUrl),
-                  if (!hasSupabaseUrl || !hasSupabaseKey || !hasPowerSyncUrl) ...[
+                  if (!hasSupabaseUrl ||
+                      !hasSupabaseKey ||
+                      !hasPowerSyncUrl) ...[
                     const SizedBox(height: 16),
                     const Text(
                       'A ✗ means that value was not compiled into this build '
@@ -133,8 +137,16 @@ class _MyAppState extends ConsumerState<MyApp> {
       darkTheme: AppTheme.darkTheme,
       themeMode: themeMode,
       routerConfig: router,
-      builder: (context, child) =>
-          InactivityDetector(child: child ?? const SizedBox.shrink()),
+      // Android asks once who answers Back. When a sheet closes, the outer
+      // navigator says nobody, though a page or the cart inside a tab still
+      // can. So always answer. With nothing to go back to, the app is left.
+      onNavigationNotification: (_) {
+        SystemNavigator.setFrameworkHandlesBack(true);
+        return true;
+      },
+      builder: (context, child) => RefusedChangeNotice(
+        child: InactivityDetector(child: child ?? const SizedBox.shrink()),
+      ),
     );
   }
 }

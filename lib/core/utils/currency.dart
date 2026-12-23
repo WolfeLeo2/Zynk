@@ -12,6 +12,11 @@ class CurrencyHelper {
     if (amount.abs() < 0.01) amount = 0;
     return _formatter.format(amount);
   }
+
+  static final _plain = NumberFormat('#,##0', 'en_KE');
+
+  /// The amount without KES, for rows where the currency is already clear.
+  static String plain(num amount) => _plain.format(amount.abs() < 0.01 ? 0 : amount);
 }
 
 class CurrencyInputFormatter extends TextInputFormatter {
