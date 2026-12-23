@@ -192,8 +192,7 @@ class _ItemGroupCard extends ConsumerWidget {
         margin: const EdgeInsets.only(bottom: 12),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () =>
-              context.push('/groups/${group.id}', extra: group),
+          onTap: () => context.push('/groups/${group.id}', extra: group),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Row(
@@ -372,37 +371,79 @@ void _showBatchStockSheet(
   );
 }
 
+/// Items without a price of their own are left with none once [group] is gone.
+/// Null when there are none.
+String? _pricesLost(ItemGroup group, List<Product> items) {
+  if ((group.defaultSellingPrice ?? 0) <= 0) return null;
+  final count = items.where((item) => (item.basePrice ?? 0) <= 0).length;
+  if (count == 0) return null;
+  return count == 1
+      ? "1 item uses this group's price. If you keep it, it will be at KES 0 "
+            'until you give it a price.'
+      : "$count items use this group's price. If you keep them, they will be "
+            'at KES 0 until you give them a price.';
+}
+
 void _showDeleteDialog(BuildContext context, WidgetRef ref, ItemGroup group) {
   showDialog(
     context: context,
-    builder: (context) => AlertDialog(
-      title: Text('Delete "${group.name}"'),
-      content: const Text('What should happen to items in this group?'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        TextButton(
-          onPressed: () async {
-            Navigator.pop(context);
-            final repo = ref.read(repositoryProvider);
-            await repo.deleteGroupOnly(group.id);
-          },
-          child: const Text('Delete group, keep items'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.error,
+    builder: (context) => Consumer(
+      builder: (context, dialogRef, _) {
+        final items = dialogRef.watch(productsByGroupProvider(group.id));
+        final lost = items.hasError
+            ? "Items that use this group's price will be at KES 0 if you keep "
+                  'them.'
+            : _pricesLost(group, items.value ?? const []);
+        return AlertDialog(
+          title: Text('Delete "${group.name}"'),
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('What should happen to items in this group?'),
+              if (lost != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  lost,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
           ),
-          onPressed: () async {
-            Navigator.pop(context);
-            final repo = ref.read(repositoryProvider);
-            await repo.deleteGroupAndAllItems(group.id);
-          },
-          child: const Text('Delete group + all items'),
-        ),
-      ],
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              // Not before the warning can be shown.
+              onPressed: items.isLoading && !items.hasValue
+                  ? null
+                  : () async {
+                      Navigator.pop(context);
+                      final repo = ref.read(repositoryProvider);
+                      await repo.deleteGroupOnly(group.id);
+                    },
+              child: const Text('Delete group, keep items'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error,
+              ),
+              onPressed: () async {
+                Navigator.pop(context);
+                final repo = ref.read(repositoryProvider);
+                await repo.deleteGroupAndAllItems(group.id);
+              },
+              child: const Text('Delete group + all items'),
+            ),
+          ],
+        );
+      },
     ),
   );
 }
