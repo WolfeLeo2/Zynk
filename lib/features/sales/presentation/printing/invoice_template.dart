@@ -295,7 +295,9 @@ class InvoiceTemplate {
                 ),
               _infoRow(
                 'Payment',
-                sale.paymentMethod?.toUpperCase() ?? 'PENDING',
+                sale.paymentMethod == null
+                    ? 'Pending'
+                    : PaymentMethod.fromString(sale.paymentMethod).displayName,
               ),
             ],
           ),
@@ -475,7 +477,7 @@ class InvoiceTemplate {
           data: payments.map((p) {
             return [
               dateFormat.format((p.createdAt ?? DateTime.now()).toLocal()),
-              p.paymentMethod,
+              p.paymentMethod.displayName,
               p.referenceNumber ?? '—',
               'Ksh ${currencyFormat.format(p.amount)}',
             ];
