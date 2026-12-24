@@ -168,6 +168,16 @@ Deno.serve(async (req: Request) => {
 
         const now = new Date().toISOString();
 
+        // Deciding an invoice is one step in the database, one person at a time:
+        // see 20261222001310_decide_invoices_once.sql.
+        const decide = async (name: string, args: Record<string, unknown>) => {
+            const { data, error } = await supabase.rpc(name, {
+                p_sale_id: saleId, p_tenant_id: tenantId, p_user: userId, ...args,
+            });
+            if (error) throw new Error(error.message);
+            return jsonResponse(data);
+        };
+
         // ── Action handlers ──
         switch (action) {
             case "update_draft": {
@@ -317,123 +327,8 @@ Deno.serve(async (req: Request) => {
                 });
             }
 
-            case "approve_sale": {
-                const { data: sale } = await supabase
-                    .from("sales")
-                    .select("id, tenant_id, status, payment_status, fulfillment_status, required_approvals, approval_count")
-                    .eq("id", saleId)
-                    .single();
-
-                if (!sale) {
-                    throw new Error("Sale not found in backend. Ensure the invoice has synced.");
-                }
-                
-                if (sale.status !== "pending_approval") {
-                    throw new Error(`Sale (${sale.status}) must be pending approval to be approved`);
-                }
-
-                // Check existing approvals to enforce Earliest Account Wins per slot
-                const { data: existingApprovals } = await supabase
-                    .from("sale_approvals")
-                    .select("approver_user_id")
-                    .eq("sale_id", saleId)
-                    .eq("decision", "approved");
-
-                let hasOwnerApproval = false;
-                let hasStaffApproval = false;
-
-                if (existingApprovals && existingApprovals.length > 0) {
-                    const approverIds = existingApprovals.map((a: any) => a.approver_user_id);
-                    const { data: approverProfiles } = await supabase
-                        .from("profiles")
-                        .select("user_id, role")
-                        .in("user_id", approverIds)
-                        .eq("tenant_id", tenantId);
-
-                    if (approverProfiles) {
-                        for (const p of approverProfiles) {
-                            if (p.role?.toLowerCase() === "owner") {
-                                hasOwnerApproval = true;
-                            } else {
-                                hasStaffApproval = true;
-                            }
-                        }
-                    }
-                }
-
-                // Enforce slots
-                if (isOwner && hasOwnerApproval) {
-                    throw new Error("An Owner has already approved this invoice.");
-                }
-                if (!isOwner && hasStaffApproval) {
-                    throw new Error("An authorized staff member has already approved this invoice.");
-                }
-
-                const { error: approvalInsertError } = await supabase
-                    .from("sale_approvals")
-                    .insert({
-                        id: crypto.randomUUID(),
-                        sale_id: saleId,
-                        tenant_id: tenantId,
-                        approver_user_id: userId,
-                        decision: "approved",
-                        notes: params.notes || null,
-                        created_at: now,
-                    });
-
-                if (approvalInsertError) {
-                    if (approvalInsertError.code === "23505") {
-                        throw new Error("You have already approved this invoice.");
-                    }
-                    throw new Error(`Approval record failed: ${approvalInsertError.message}`);
-                }
-
-                // Recalculate slots with the new approval
-                if (isOwner) hasOwnerApproval = true;
-                else hasStaffApproval = true;
-
-                const requiredApprovals = Math.max(1, Number(sale.required_approvals || 2));
-                let nextApprovalCount = Number(sale.approval_count || 0) + 1;
-                let isFinalApproval = false;
-
-                if (requiredApprovals === 2) {
-                    isFinalApproval = hasOwnerApproval && hasStaffApproval;
-                    // Fix count just in case it got out of sync
-                    nextApprovalCount = (hasOwnerApproval ? 1 : 0) + (hasStaffApproval ? 1 : 0);
-                } else {
-                    isFinalApproval = nextApprovalCount >= requiredApprovals;
-                }
-
-                const updateData: any = {
-                    approval_count: nextApprovalCount,
-                    status: isFinalApproval ? "approved" : "pending_approval",
-                    approved_by: isFinalApproval ? userId : null,
-                    updated_at: now,
-                };
-
-                if (isFinalApproval && sale.payment_status === "paid" && sale.fulfillment_status === "fulfilled") {
-                    updateData.completed_at = now;
-                }
-
-                const { error } = await supabase
-                    .from("sales")
-                    .update(updateData)
-                    .eq("id", saleId);
-
-                if (error) throw new Error(`Approve failed: ${error.message}`);
-
-                // Commissions are generated only once the invoice is fully approved.
-                if (isFinalApproval) {
-                    await supabase.rpc("recalculate_sale_commissions", { p_sale_id: saleId });
-                }
-
-                return jsonResponse({
-                    status: isFinalApproval ? "approved" : "pending_approval",
-                    sale_id: saleId,
-                    approval_count: nextApprovalCount,
-                    required_approvals: requiredApprovals,
-                });
-            }
+            case "approve_sale":
+                return await decide("approve_sale_v1", { p_notes: params.notes ?? null });
 
             case "fulfill_sale": {
                 const { data: sale } = await supabase
@@ -507,195 +402,11 @@ Deno.serve(async (req: Request) => {
                 return jsonResponse({ fulfillment_status: "fulfilled", sale_id: saleId });
             }
 
-            case "reject_sale": {
-                const { data: sale } = await supabase
-                    .from("sales")
-                    .select("*, sale_items(*)")
-                    .eq("id", saleId)
-                    .single();
+            case "reject_sale":
+                return await decide("close_sale_v1", { p_how: "rejected", p_reason: params.reason ?? null });
 
-                if (!sale) {
-                    throw new Error("Sale not found");
-                }
-
-                if (sale.status !== "pending_approval") {
-                    throw new Error(`Sale (${sale.status}) must be pending approval to be rejected`);
-                }
-
-                if ((sale.amount_paid || 0) > 0) {
-                    throw new Error("Cannot reject an invoice with recorded payments. Delete payments first.");
-                }
-
-                const restockedItems: Array<{ product_id: string; quantity: number }> = [];
-
-                if (sale.fulfillment_status === 'fulfilled') {
-                    for (const item of sale.sale_items || []) {
-                        const quantity = Number(item.quantity || 0);
-                        if (quantity <= 0) continue;
-
-                        const { error: incrementError } = await supabase.rpc("increment_stock", {
-                            p_product_id: item.product_id,
-                            p_branch_id: sale.branch_id,
-                            p_quantity: quantity,
-                        });
-
-                        if (incrementError) {
-                            for (const reverted of restockedItems) {
-                                await supabase.rpc("decrement_stock", {
-                                    p_product_id: reverted.product_id,
-                                    p_branch_id: sale.branch_id,
-                                    p_quantity: reverted.quantity,
-                                });
-                            }
-                            throw new Error(`Stock rollback failed: ${incrementError.message}`);
-                        }
-
-                        restockedItems.push({
-                            product_id: item.product_id,
-                            quantity,
-                        });
-                    }
-                }
-
-                const { error: rejectRecordError } = await supabase
-                    .from("sale_approvals")
-                    .insert({
-                        id: crypto.randomUUID(),
-                        sale_id: saleId,
-                        tenant_id: tenantId,
-                        approver_user_id: userId,
-                        decision: "rejected",
-                        notes: params.reason || "Rejected",
-                        created_at: now,
-                    });
-
-                if (rejectRecordError) {
-                    if (rejectRecordError.code === "23505") {
-                        throw new Error("You have already made a decision on this invoice.");
-                    }
-                    if (sale.fulfillment_status === 'fulfilled') {
-                        for (const reverted of restockedItems) {
-                            await supabase.rpc("decrement_stock", {
-                                p_product_id: reverted.product_id,
-                                p_branch_id: sale.branch_id,
-                                p_quantity: reverted.quantity,
-                            });
-                        }
-                    }
-                    throw new Error(`Reject record failed: ${rejectRecordError.message}`);
-                }
-
-                const { error } = await supabase
-                    .from("sales")
-                    .update({
-                        status: "rejected",
-                        fulfillment_status: "unfulfilled",
-                        approved_by: userId,
-                        approval_count: 0,
-                        // The reason is on the approval record; the notes stay.
-                        updated_at: now,
-                    })
-                    .eq("id", saleId)
-                    .eq("status", "pending_approval");
-
-                if (error) {
-                    if (sale.fulfillment_status === 'fulfilled') {
-                        for (const reverted of restockedItems) {
-                            await supabase.rpc("decrement_stock", {
-                                p_product_id: reverted.product_id,
-                                p_branch_id: sale.branch_id,
-                                p_quantity: reverted.quantity,
-                            });
-                        }
-                    }
-                    throw new Error(`Reject failed: ${error.message}`);
-                }
-
-                // A rejected invoice earns no commission.
-                await supabase.from("commissions").delete().eq("sale_id", saleId).eq("status", "pending");
-
-                return jsonResponse({ status: "rejected", sale_id: saleId });
-            }
-
-            case "void_sale": {
-                const { data: sale } = await supabase
-                    .from("sales")
-                    .select("*, sale_items(*)")
-                    .eq("id", saleId)
-                    .single();
-
-                if (!sale) throw new Error("Sale not found");
-                if (sale.status === "voided" || sale.status === "rejected") {
-                    throw new Error("Cannot void a rejected or already voided sale");
-                }
-
-                if ((sale.amount_paid || 0) > 0) {
-                    throw new Error("Cannot void a sale with recorded payments. Delete payments first.");
-                }
-
-                // Its goods would go back in stock twice.
-                if (await hasApprovedCreditNote(supabase, sale.id)) {
-                    throw new Error("This invoice has a credit note, so it can't be voided.");
-                }
-
-                const restockedItems: Array<{ product_id: string; quantity: number }> = [];
-
-                if (sale.fulfillment_status === 'fulfilled') {
-                    for (const item of sale.sale_items || []) {
-                        const quantity = Number(item.quantity || 0);
-                        if (quantity <= 0) continue;
-
-                        const { error: incrementError } = await supabase.rpc("increment_stock", {
-                            p_product_id: item.product_id,
-                            p_branch_id: sale.branch_id,
-                            p_quantity: quantity,
-                        });
-
-                        if (incrementError) {
-                            for (const reverted of restockedItems) {
-                                await supabase.rpc("decrement_stock", {
-                                    p_product_id: reverted.product_id,
-                                    p_branch_id: sale.branch_id,
-                                    p_quantity: reverted.quantity,
-                                });
-                            }
-                            throw new Error(`Stock rollback failed: ${incrementError.message}`);
-                        }
-
-                        restockedItems.push({
-                            product_id: item.product_id,
-                            quantity,
-                        });
-                    }
-                }
-
-                const { error } = await supabase
-                    .from("sales")
-                    .update({
-                        status: "voided",
-                        fulfillment_status: "unfulfilled",
-                        voided_at: now,
-                        notes: `${sale.notes || ""}\n[VOIDED] ${params.reason || "Voided by user"}`,
-                        updated_at: now,
-                    })
-                    .eq("id", saleId);
-
-                if (error) {
-                    for (const reverted of restockedItems) {
-                        await supabase.rpc("decrement_stock", {
-                            p_product_id: reverted.product_id,
-                            p_branch_id: sale.branch_id,
-                            p_quantity: reverted.quantity,
-                        });
-                    }
-                    throw new Error(`Void failed: ${error.message}`);
-                }
-
-                // A voided invoice earns no commission.
-                await supabase.from("commissions").delete().eq("sale_id", saleId).eq("status", "pending");
-
-                return jsonResponse({ status: "voided", sale_id: saleId });
-            }
+            case "void_sale":
+                return await decide("close_sale_v1", { p_how: "voided", p_reason: params.reason ?? null });
 
             case "unapprove_sale": {
                 if (await hasApprovedCreditNote(supabase, saleId)) {
@@ -838,55 +549,8 @@ Deno.serve(async (req: Request) => {
                 return jsonResponse(result);
             }
 
-            case "delete_sale": {
-                const { data: sale } = await supabase
-                    .from("sales")
-                    .select("*, sale_items(*)")
-                    .eq("id", saleId)
-                    .single();
-
-                if (!sale) throw new Error("Sale not found");
-                if ((sale.amount_paid || 0) > 0) {
-                    throw new Error("Cannot delete an invoice with recorded payments. Remove the payments first.");
-                }
-
-                // The database refuses to delete these, so refuse before anything moves.
-                const { data: notes, error: notesError } = await supabase
-                    .from("credit_notes")
-                    .select("id")
-                    .or(`original_sale_id.eq.${sale.id},applied_to_sale_id.eq.${sale.id}`)
-                    .limit(1);
-                if (notesError) throw new Error(notesError.message);
-                if (notes.length) {
-                    throw new Error("This invoice has a credit note, so it can't be deleted.");
-                }
-
-                if (sale.fulfillment_status === "fulfilled") {
-                    for (const item of sale.sale_items || []) {
-                        const quantity = Number(item.quantity || 0);
-                        if (quantity <= 0) continue;
-
-                        await supabase.rpc("increment_stock", {
-                            p_product_id: item.product_id,
-                            p_branch_id: sale.branch_id,
-                            p_quantity: quantity,
-                        });
-                    }
-                }
-
-                await supabase.from("sale_items").delete().eq("sale_id", saleId);
-                await supabase.from("sale_payments").delete().eq("sale_id", saleId);
-                await supabase.from("sale_approvals").delete().eq("sale_id", saleId);
-                
-                const { error: deleteError } = await supabase
-                    .from("sales")
-                    .delete()
-                    .eq("id", saleId);
-
-                if (deleteError) throw new Error(`Sale deletion failed: ${deleteError.message}`);
-
-                return jsonResponse({ success: true, deleted_sale_id: saleId });
-            }
+            case "delete_sale":
+                return await decide("close_sale_v1", { p_how: "deleted", p_reason: params.reason ?? null });
 
             case "create_credit_note": {
                 const { original_sale_id, reason, items: cnItems, restock_items } = params;

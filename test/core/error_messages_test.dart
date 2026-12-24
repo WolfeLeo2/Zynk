@@ -26,6 +26,15 @@ void main() {
     expect(friendlyError(e), 'Incorrect email or password.');
   });
 
+  test('a request that reached nobody is offline', () {
+    for (final e in [
+      const FunctionException(status: 0),
+      AuthRetryableFetchException(message: 'Connection refused'),
+    ]) {
+      expect(friendlyError(e), contains('internet'));
+    }
+  });
+
   test('detects network errors', () {
     expect(friendlyError('SocketException: Failed host lookup'),
         contains('internet'));
