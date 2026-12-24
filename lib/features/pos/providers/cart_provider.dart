@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:zynk/core/models/schema_models.dart';
+import 'package:zynk/core/providers/app_providers.dart';
 import 'package:zynk/features/pos/domain/pos_cart_item.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -26,7 +27,16 @@ class CartState {
 
 class CartNotifier extends Notifier<CartState> {
   @override
-  CartState build() => const CartState();
+  CartState build() {
+    // Kept when someone else in the shop signs in. Never for another shop.
+    var shop = ref.read(tenantIdProvider);
+    ref.listen(tenantIdProvider, (_, now) {
+      if (now == null) return;
+      if (shop != null && shop != now) state = const CartState();
+      shop = now;
+    });
+    return const CartState();
+  }
 
   void addItem(
     Product product, {

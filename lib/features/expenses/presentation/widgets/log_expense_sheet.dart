@@ -211,7 +211,10 @@ class _LogExpenseSheetState extends ConsumerState<LogExpenseSheet> {
               items: const [
                 DropdownMenuItem(value: 'cash', child: Text('Cash')),
                 DropdownMenuItem(value: 'mpesa', child: Text('M-Pesa')),
-                DropdownMenuItem(value: 'bank', child: Text('Bank')),
+                DropdownMenuItem(
+                  value: 'bank_transfer',
+                  child: Text('Bank'),
+                ),
                 DropdownMenuItem(value: 'card', child: Text('Card')),
               ],
               onChanged: (val) => setState(() => _paymentMethod = val!),

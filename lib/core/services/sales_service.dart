@@ -69,6 +69,9 @@ class SalesService {
       if (userResponse.user == null) {
         await _refreshAndValidateSession();
       }
+    } on AuthRetryableFetchException catch (e) {
+      // Offline says nothing about the sign-in.
+      throw Exception(friendlyError(e));
     } catch (e) {
       final message = e.toString().toLowerCase();
       if (message.contains('jwt') ||
@@ -93,6 +96,9 @@ class SalesService {
       if (userResponse.user == null) {
         throw Exception('Session refresh did not yield a valid user');
       }
+    } on AuthRetryableFetchException catch (e) {
+      // Offline says nothing about the sign-in.
+      throw Exception(friendlyError(e));
     } catch (e) {
       _log.e('Session refresh failed: $e');
       throw Exception(

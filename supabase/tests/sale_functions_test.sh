@@ -140,4 +140,39 @@ expect "void: a waiting credit note is fine" 200 'voided'   "$(act "$OWNER_TOKEN
 expect "return: refused once voided"         500 'released' "$(act "$OWNER_TOKEN" approve_credit_note "$V" "\"credit_note_id\":\"$N\"")"
 same   "return: the 4 are back, once"        "$((HELD + 4))" "$(held)"
 
+# ── Two people at the same moment ──
+sql "update stock set quantity = 100 where product_id = '$TILE'"
+both() { # both <action> <token> <token> <sale> [more json]
+  act "$2" "$1" "$4" "${5:-}" > "$tmp/one" & act "$3" "$1" "$4" "${5:-}" > "$tmp/two" & wait
+}
+out() { # out <status> → id of an unpaid invoice whose 4 tiles have left
+  local id; id=$(invoice "$1"); sql "update sales set fulfillment_status = 'fulfilled' where id = '$id'"; echo "$id"
+}
+standing() { sql "select status || ' ' || approval_count || ' ' || (select count(*) from sale_approvals where sale_id = s.id) from sales s where id = '$1'"; }
+stuck=0
+for _ in 1 2 3 4 5; do
+  I=$(invoice pending_approval); both approve_sale "$OWNER_TOKEN" "$APPROVER_TOKEN" "$I"
+  [ "$(standing "$I")" = "approved 2 2" ] || stuck=$((stuck + 1))
+done
+same   "approve: two at once always finish it" "0" "$stuck"
+I=$(invoice pending_approval)
+expect "approve: one isn't enough"           200 '"pending_approval"' "$(act "$OWNER_TOKEN" approve_sale "$I")"
+expect "approve: nor twice by the Owner"     500 'already approved' "$(act "$OWNER_TOKEN" approve_sale "$I")"
+expect "approve: staff finish it"            200 '"approved"' "$(act "$APPROVER_TOKEN" approve_sale "$I")"
+I=$(out approved); both void_sale "$OWNER_TOKEN" "$APPROVER_TOKEN" "$I" '"reason":"Wrong"'
+same   "void: two at once, one works"        "1"   "$(grep -l '^200' "$tmp/one" "$tmp/two" | wc -l | tr -d ' ')"
+same   "void: two at once, goods back once"  "104" "$(held)"
+I=$(out pending_approval); both reject_sale "$OWNER_TOKEN" "$APPROVER_TOKEN" "$I" '"reason":"Wrong"'
+same   "reject: two at once, goods back once" "108" "$(held)"
+I=$(out approved); both delete_sale "$OWNER_TOKEN" "$REMOVER_TOKEN" "$I"
+same   "delete: two at once, goods back once" "112" "$(held)"
+
+# ── Rejecting something that was partly dealt with ──
+I=$(out pending_approval); K=$(returned "$I"); sql "update credit_notes set status = 'approved' where id = '$K'"
+for _ in 1 2; do expect "reject: refused with a credit note" 500 "can't be rejected" "$(act "$APPROVER_TOKEN" reject_sale "$I" '"reason":"Wrong"')"; done
+same   "reject: refused, so nothing moved"   "112 pending_approval 0 0" "$(held) $(standing "$I")"
+I=$(invoice pending_approval); act "$APPROVER_TOKEN" approve_sale "$I" > /dev/null
+expect "reject: after approving it"          200 'rejected' "$(act "$APPROVER_TOKEN" reject_sale "$I" '"reason":"Wrong price"')"
+same   "reject: one decision each"           "rejected 0 1" "$(standing "$I")"
+
 [ ! -e "$tmp/failed" ]
