@@ -29,6 +29,18 @@ const corsHeaders = {
     "Access-Control-Allow-Methods": "POST, GET, OPTIONS, PUT, DELETE",
 };
 
+/** Whether goods were returned on this invoice, or credit given for them. */
+async function hasApprovedCreditNote(supabase: any, saleId: string) {
+    const { data, error } = await supabase
+        .from("credit_notes")
+        .select("id")
+        .eq("original_sale_id", saleId)
+        .in("status", ["approved", "applied"])
+        .limit(1);
+    if (error) throw new Error(error.message);
+    return data.length > 0;
+}
+
 Deno.serve(async (req: Request) => {
     // Handle CORS preflight requests
     if (req.method === "OPTIONS") {
@@ -621,6 +633,11 @@ Deno.serve(async (req: Request) => {
                     throw new Error("Cannot void a sale with recorded payments. Delete payments first.");
                 }
 
+                // Its goods would go back in stock twice.
+                if (await hasApprovedCreditNote(supabase, sale.id)) {
+                    throw new Error("This invoice has a credit note, so it can't be voided.");
+                }
+
                 const restockedItems: Array<{ product_id: string; quantity: number }> = [];
 
                 if (sale.fulfillment_status === 'fulfilled') {
@@ -681,6 +698,10 @@ Deno.serve(async (req: Request) => {
             }
 
             case "unapprove_sale": {
+                if (await hasApprovedCreditNote(supabase, saleId)) {
+                    throw new Error("This invoice has a credit note, so it can't be changed.");
+                }
+
                 // Payments stay. Released goods go back in stock, once.
                 const { data: result, error } = await supabase.rpc("unapprove_sale_v1", {
                     p_sale_id: saleId,
@@ -1007,9 +1028,14 @@ Deno.serve(async (req: Request) => {
 
                 const { data: originalSale } = await supabase
                     .from("sales")
-                    .select("branch_id")
+                    .select("branch_id, fulfillment_status")
                     .eq("id", cn.original_sale_id)
                     .single();
+
+                // Voiding or unapproving the invoice already put its goods back.
+                if (originalSale?.fulfillment_status !== "fulfilled") {
+                    throw new Error("The goods on this invoice are no longer released, so this credit note can't be approved.");
+                }
 
                 const branchForStock = cn.branch_id || originalSale?.branch_id;
 
