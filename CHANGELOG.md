@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.12.2](https://github.com/WolfeLeo2/Zynk/compare/v1.12.1...v1.12.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* bank expenses, shared carts, offline message and invoice decisions ([52ef70f](https://github.com/WolfeLeo2/Zynk/commit/52ef70f57f5ee30260395a952beaa35015665e3e))
+* bank expenses, shared carts, offline message and invoice decisions ([035cd1b](https://github.com/WolfeLeo2/Zynk/commit/035cd1bdd1caedfc04d3f709cca4b3b063dd406a))
+* decide invoices in one step on the server ([795a520](https://github.com/WolfeLeo2/Zynk/commit/795a520bc4280e7f0a758a7b8a416ed29ff66e60))
+* empty the cart when another shop signs in ([32db8a9](https://github.com/WolfeLeo2/Zynk/commit/32db8a94b6de859d6a381e5b30b2a8d9b8971836))
+* put returned goods back in stock only once ([32fa2bd](https://github.com/WolfeLeo2/Zynk/commit/32fa2bd2520e3e3b30184fbee30a349d5cce5bf4))
+* put returned goods back in stock only once ([4b1d2d5](https://github.com/WolfeLeo2/Zynk/commit/4b1d2d5fee9d62111fb3610bad797c6953e01066))
+* put returned goods back in stock only once ([33f4090](https://github.com/WolfeLeo2/Zynk/commit/33f4090a1fb3d51fa97f72577c0e4a06481079f3))
+* refuse to delete an invoice that has a credit note ([bde7978](https://github.com/WolfeLeo2/Zynk/commit/bde797831a3efaf85e1f2263e6e1e3b2ec717b3b))
+* refuse to delete an invoice that has a credit note ([0e76ed6](https://github.com/WolfeLeo2/Zynk/commit/0e76ed69f214d0454bdc2d55384749969549b8fc))
+* refuse to delete an invoice that has a credit note ([f2f64fe](https://github.com/WolfeLeo2/Zynk/commit/f2f64fe593d9989f9513ef6e3465c1fe87f5510e))
+* save expenses that are paid by bank ([2f52346](https://github.com/WolfeLeo2/Zynk/commit/2f52346f02ad22c8fcdbcfc396126ad8e4e45c95))
+* say offline instead of asking to sign out ([d1eee75](https://github.com/WolfeLeo2/Zynk/commit/d1eee75f8e567214f2df9a5b1836ff646fa13753))
+
 ## [1.12.1](https://github.com/WolfeLeo2/Zynk/compare/v1.12.0...v1.12.1) (2026-12-23)
 
 
