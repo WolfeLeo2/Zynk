@@ -119,4 +119,25 @@ E=$(invoice approved); act "$OWNER_TOKEN" fulfill_sale "$E" > /dev/null
 expect "delete: works with no credit note"   200 'deleted_sale_id' "$(act "$REMOVER_TOKEN" delete_sale "$E")"
 same   "delete: the goods are back"          "$HELD"        "$(held)"
 
+# ── Returned goods go back in stock once ──
+returned() { # returned <sale> → id of a waiting credit note for 1 of its tiles
+  local id; id=$(sql "insert into credit_notes (tenant_id, branch_id, credit_number, reason, total, status, original_sale_id, restock_items)
+    values ('$SHOP', '$BRANCH', 'CN-' || gen_random_uuid(), 'Not needed', 25, 'pending_approval', '$1', true) returning id")
+  sql "insert into credit_note_items (credit_note_id, tenant_id, product_id, product_name, quantity, unit_price, total)
+    values ('$id', '$SHOP', '$TILE', 'Tile', 1, 25, 25)"
+  echo "$id"
+}
+HELD=$(held)
+R=$(invoice approved); act "$OWNER_TOKEN" fulfill_sale "$R" > /dev/null; N=$(returned "$R")
+expect "return: approved"                    200 'approved' "$(act "$OWNER_TOKEN" approve_credit_note "$R" "\"credit_note_id\":\"$N\"")"
+same   "return: 1 of the 4 is back"          "$((HELD - 3))" "$(held)"
+expect "void: refused after a return"        500 "credit note, so it can't be voided" "$(act "$OWNER_TOKEN" void_sale "$R" '"reason":"Wrong"')"
+expect "unapprove: refused after a return"   500 "credit note, so it can't be changed" "$(act "$OWNER_TOKEN" unapprove_sale "$R")"
+same   "return: the invoice is as it was"    "approved|0|unpaid||0|1" "$(row "$R")"
+same   "return: no stock moved"              "$((HELD - 3))" "$(held)"
+V=$(invoice approved); act "$OWNER_TOKEN" fulfill_sale "$V" > /dev/null; N=$(returned "$V"); HELD=$(held)
+expect "void: a waiting credit note is fine" 200 'voided'   "$(act "$OWNER_TOKEN" void_sale "$V" '"reason":"Wrong"')"
+expect "return: refused once voided"         500 'released' "$(act "$OWNER_TOKEN" approve_credit_note "$V" "\"credit_note_id\":\"$N\"")"
+same   "return: the 4 are back, once"        "$((HELD + 4))" "$(held)"
+
 [ ! -e "$tmp/failed" ]
