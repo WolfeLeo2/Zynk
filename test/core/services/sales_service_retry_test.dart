@@ -17,9 +17,12 @@ void main() {
     'created_at': '2026-01-01T00:00:00Z',
   };
   final sent = <Map<String, dynamic>>[];
-  var lost = false;
+  var lost = false, offline = false;
+  setUp(() => lost = offline = false);
 
-  Future<SalesService> service() async {
+  Future<SalesService> service({
+    Duration left = const Duration(hours: 1),
+  }) async {
     sent.clear();
     final client = SupabaseClient(
       'http://localhost',
@@ -27,6 +30,7 @@ void main() {
       authOptions: const AuthClientOptions(autoRefreshToken: false),
       httpClient: MockClient((request) async {
         const headers = {'content-type': 'application/json'};
+        if (offline) throw http.ClientException('Connection refused');
         if (!request.url.path.endsWith('create-invoice')) {
           return http.Response(jsonEncode(user), 200, headers: headers);
         }
@@ -37,7 +41,7 @@ void main() {
       }),
     );
     addTearDown(client.dispose);
-    final later = DateTime.now().add(const Duration(hours: 1));
+    final later = DateTime.now().add(left);
     await client.auth.recoverSession(
       jsonEncode({
         'access_token': 'token',
@@ -84,4 +88,22 @@ void main() {
     await create(sales, quantity: 2);
     expect(ids().toSet(), hasLength(3));
   });
+
+  // "Sign out and in again" would lock someone out until they are online.
+  for (final (moment, left) in const [
+    ('while signed in', Duration(hours: 1)),
+    ('when the sign-in needs renewing', Duration(seconds: 30)),
+  ]) {
+    test('with no connection it says so, $moment', () async {
+      final sales = await service(left: left);
+      offline = true;
+      await expectLater(
+        create(sales),
+        throwsA(
+          predicate((Object e) => '$e'.contains('No internet connection')),
+        ),
+      );
+      expect(sent, isEmpty);
+    });
+  }
 }

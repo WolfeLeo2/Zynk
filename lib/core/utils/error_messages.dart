@@ -1,10 +1,15 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+const _offline =
+    'No internet connection. Please check your network and try again.';
+
 /// Turns backend/SDK errors into a single user-facing sentence — never a raw
 /// HTTP status like 401/403. Edge Functions here return `{ "error": "<msg>" }`,
 /// so we surface that; otherwise we map the status/type to something readable.
 String friendlyError(Object error) {
   if (error is FunctionException) {
+    // Nothing answered: the library hides the network error inside this one.
+    if (error.status == 0) return _offline;
     final details = error.details;
     final msg = details is Map ? details['error'] : null;
     if (msg is String && msg.trim().isNotEmpty) return msg;
@@ -25,6 +30,11 @@ String friendlyError(Object error) {
         return 'Something went wrong. Please try again.';
     }
   }
+  if (error is AuthRetryableFetchException) {
+    return error.statusCode == null
+        ? _offline
+        : 'Something went wrong. Please try again.';
+  }
   if (error is AuthException) {
     final m = error.message.toLowerCase();
     if (m.contains('invalid login') || m.contains('invalid credentials')) {
@@ -42,7 +52,7 @@ String friendlyError(Object error) {
       text.contains('Failed host lookup') ||
       text.contains('ClientException') ||
       text.contains('Connection')) {
-    return 'No internet connection. Please check your network and try again.';
+    return _offline;
   }
   final cleaned = text.replaceFirst('Exception: ', '').trim();
   return cleaned.isEmpty ? 'Something went wrong. Please try again.' : cleaned;
